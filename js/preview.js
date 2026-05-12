@@ -1,6 +1,6 @@
 class FilePreview {
 
-    MAX_CONCURRENT = 3;   // 最大并行生成预览数
+    MAX_CONCURRENT = 16;   // 最大并行生成预览数
     MAX_LIST_SIZE = 128;  // 最大文件列表长度
 
     constructor() {
@@ -13,6 +13,41 @@ class FilePreview {
         this.previewHLS = null;     // 全屏预览视频HLS工具
         this.catDownloadIsProcessing = false; // 猫抓下载器是否正在处理
 
+        this.showTitle = false; // 是否显示标题
+        this.deleteDuplicateFilenames = false; // 是否删除重复文件名
+
+        this._tabId = -1; // 当前标签ID
+        this.currentRange = null; // 当前显示范围
+        this.currentPage = 1; // 当前页码
+        this.sourcePageDOM = null; // 源页面DOM
+
+        this.ctrlKeyPressed = false; // Ctrl键状态
+
+        // 初始化
+        this.init();
+    }
+    /**
+     * 初始化
+     */
+    async init() {
+        this.parseParams();             // url解析参数
+        this.tab = await chrome.tabs.getCurrent();  // 获取当前标签
+        this.setupEventListeners();     // 设置事件监听
+        await this.getSourcePageDOM();  // 获取源页面DOM
+        await this.loadFileItems();     // 载入数据
+        this.setupFilters();            // 设置 后缀/类型 筛选
+        this.setOptions();              // 设置选项
+        this.updateFileList();          // 渲染文件列表
+        this.startPreviewGeneration();  // 开始预览生成
+        this.setupSelectionBox();       // 框选
+        this.srciptList();              // 脚本列表
+        this.updateSrciptButton();      // 更新按钮状态
+        this.checkVersion();            // 检查版本
+    }
+    /**
+     * 解析参数
+     */
+    parseParams() {
         // 获取tabId
         const params = new URL(location.href).searchParams;
         this._tabId = parseInt(params.get("tabId"));
@@ -30,26 +65,7 @@ class FilePreview {
         // 分页
         this.currentPage = params.get("page");
         this.currentPage = this.currentPage ? parseInt(this.currentPage) : 1;
-
-        // 初始化
-        this.init();
     }
-    /**
-     * 初始化
-     */
-    async init() {
-        this.tab = await chrome.tabs.getCurrent();  // 获取当前标签
-        this.setupEventListeners();     // 设置事件监听
-        await this.loadFileItems();     // 载入数据
-        this.setupFilters();            // 设置 后缀/类型 筛选
-        this.renderFileItems();         // 渲染文件列表
-        this.startPreviewGeneration();  // 开始预览生成
-        this.setupSelectionBox();       // 框选
-        this.srciptList();              // 脚本列表
-        this.updateSrciptButton();      // 更新按钮状态
-        this.checkVersion();            // 检查版本
-    }
-
     /**
      * 设置按钮、键盘 、等事件监听
      */
@@ -75,15 +91,33 @@ class FilePreview {
                 this.closePreview();
                 return;
             }
-            // ctrl + a
+            // ctrl + a 全选
             if ((event.ctrlKey || event.metaKey) && event.key === 'a' && event.target.tagName != "INPUT") {
                 this.toggleSelection('all');
                 event.preventDefault();
             }
+            // 检查到Ctrl键状态 用于框选时 取消其他选中
+            if (event.key === 'Control') {
+                if (event.repeat) { return; }
+                this.ctrlKeyPressed = true;
+            }
+        });
+        document.addEventListener('keyup', (event) => {
+            if (event.key === 'Control') {
+                this.ctrlKeyPressed = false;
+            }
         });
         // 排序按钮
         document.querySelectorAll('.sort-options input').forEach(input => {
-            input.addEventListener('change', () => this.updateFileList());
+            input.addEventListener('change', () => {
+                // 时长需要尝试播放获取，无法直接初始时长排序，不记忆时长排序选项
+                if (input.name == "sortField" && input.value != "duration") {
+                    sessionStorage.setItem("previewSort", input.value);
+                } else if (input.name == "sortOrder") {
+                    sessionStorage.setItem("previewOrder", input.value);
+                }
+                this.updateFileList();
+            });
         });
         // 正则过滤 监听回车
         document.querySelector('#regular').addEventListener('keypress', (e) => {
@@ -102,15 +136,24 @@ class FilePreview {
         document.querySelector('#copy-selected').addEventListener('click', () => this.copy());
         // 清理数据
         document.querySelector('#clear').addEventListener('click', () => this.clearData());
+        // 删除预览失败的文件
+        document.querySelector('#removeFailedPreviewFiles').addEventListener('click', () => this.removeFailedPreviewFiles());
         // 删除
         document.querySelector('#delete-selected').addEventListener('click', () => this.deleteItem());
         // debug
         document.querySelector('#debug').addEventListener('click', () => console.dir(this.fileItems));
         // 显示标题
-        document.querySelector('input[name="showTitle"]').addEventListener('change', (e) => {
+        document.querySelector('#showTitle').addEventListener('change', (e) => {
+            (chrome.storage.session ?? chrome.storage.local).set({ previewShowTitle: e.target.checked });
+            this.showTitle = e.target.checked;
             this.fileItems.forEach(item => {
                 item.html.querySelector('.file-title').classList.toggle('hide', !e.target.checked);
             });
+            this.updateFileList();
+        });
+        document.querySelector('#deleteDuplicateFilenames').addEventListener('change', (e) => {
+            (chrome.storage.session ?? chrome.storage.local).set({ previewDeleteDuplicateFilenames: e.target.checked });
+            this.deleteDuplicateFilenames = e.target.checked;
             this.updateFileList();
         });
         // aria2
@@ -172,17 +215,19 @@ class FilePreview {
      * 合并下载
      */
     mergeDownload() {
-        chrome.runtime.sendMessage({
-            Message: "catCatchFFmpeg",
-            action: "openFFmpeg",
-            extra: i18n.waitingForMedia
-        });
+        if (!G.iframeFFmpeg) {
+            chrome.runtime.sendMessage({
+                Message: "catCatchFFmpeg",
+                action: "openFFmpeg",
+                extra: i18n.waitingForMedia
+            });
+        }
         const checkedData = this.getSelectedItems();
         // 都是m3u8 自动合并并发送到ffmpeg
         if (checkedData.every(data => isM3U8(data))) {
             const taskId = Date.parse(new Date());
-            checkedData.forEach((data) => {
-                this.openM3U8(data, { ffmpeg: "merge", quantity: checkedData.length, taskId: taskId, autoDown: true, autoClose: true });
+            checkedData.forEach((data, index) => {
+                this.openM3U8(data, { ffmpeg: "merge", quantity: checkedData.length, taskId: taskId, autoDown: true, autoClose: true, isMaster: index === 0 });
             });
             return;
         }
@@ -244,6 +289,18 @@ class FilePreview {
         navigator.clipboard.writeText(url.join("\n"));
         this.alert(i18n.copiedToClipboard);
     }
+    mqtt(data) {
+        this.alert(i18n.sending2MQTT);
+        sendToMQTT(data, { alert: this.alert }).then((success) => {
+            // 5. 已发送消息到 MQTT 服务器
+            this.alert(i18n.messageSentToMQTT || "Message sent to MQTT server", 2000);
+        }).catch((error) => {
+            // 失败时显示详细错误信息
+            const errorMsg = error ? error.toString() : (i18n.sendFailed || "Send failed");
+            this.alert(errorMsg, 10000);
+            console.error("MQTT send error:", error);
+        });
+    }
     /**
      * 下载选中
      */
@@ -290,6 +347,19 @@ class FilePreview {
      */
     updateFileList() {
         this.fileItems = [...this.originalItems];
+
+        // 删除重复的文件名
+        if (this.deleteDuplicateFilenames) {
+            const uniqueNames = new Set();
+            this.fileItems = this.fileItems.filter(item => {
+                if (uniqueNames.has(item.name)) {
+                    return false;
+                }
+                uniqueNames.add(item.name);
+                return true;
+            });
+        }
+
         // 获取勾选扩展
         const selectedExts = Array.from(document.querySelectorAll('input[name="ext"]:checked'))
             .map(checkbox => checkbox.value);
@@ -308,6 +378,16 @@ class FilePreview {
         const field = document.querySelector('input[name="sortField"]:checked').value;
         if (field === 'name') {
             this.fileItems.sort((a, b) => order * a[field].localeCompare(b[field]));
+        } else if (field == 'duration') {
+            this.fileItems.sort((a, b) => {
+                // If both have invalid duration (-1), maintain original order
+                if (a[field] === -1 && b[field] === -1) return 0;
+                // Items with duration -1 always go to the end
+                if (a[field] === -1) return 1;
+                if (b[field] === -1) return -1;
+                // Normal comparison for valid durations
+                return order * (a[field] - b[field]);
+            });
         } else {
             this.fileItems.sort((a, b) => order * (a[field] - b[field]));
         }
@@ -327,7 +407,7 @@ class FilePreview {
         item.html.setAttribute('data-index', index);
         item.html.className = 'file-item';
         item.html.innerHTML = `
-            <div class="file-title hide">${item.title}</div>
+            <div class="file-title ${this.showTitle ? "" : "hide"}">${item.title}</div>
             <div class="file-name">${item.name}</div>
             <div class="preview-container">
                 <img src="${item.favIconUrl || 'img/icon.png'}" class="preview-image icon">
@@ -340,6 +420,7 @@ class FilePreview {
                 <img src="img/copy.png" class="icon copy" title="${i18n.copy}">
                 <img src="img/delete.svg" class="icon delete" title="${i18n.delete}">
                 <img src="img/download.svg" class="icon download" title="${i18n.download}">
+                <img src="img/mqtt.svg" class="icon mqtt ${G.mqttEnable ? "" : "hide"}" title="${i18n.send2MQTT}">
             </div>`;
         // 添加文件信息
         if (item.size && item.size >= 1024) {
@@ -356,6 +437,8 @@ class FilePreview {
         item.html.querySelector('.delete').addEventListener('click', () => this.deleteItem(item));
         // 下载图标
         item.html.querySelector('.download').addEventListener('click', () => this.downloadItem(item));
+        // MQTT图标
+        item.html.querySelector('.mqtt').addEventListener('click', () => this.mqtt(item));
         // 选中状态 添加对应class
         item._selected = false;
         Object.defineProperty(item, "selected", {
@@ -437,14 +520,63 @@ class FilePreview {
             this.setupFilters('typeFilters', 'type');
             return;
         }
-        const uniqueValues = [...new Set(this.originalItems.map(item => item[property]))];
+        const currentUniqueValues = [...new Set(this.originalItems.map(item => item[property]))];
+
+        // sessionStorage结构 [{value: '...', checked: true}, ...]
+        let savedData = JSON.parse(sessionStorage.getItem(`preview_${property}_filters`)) || [];
+
+        // 填充记忆的选项状态
+        currentUniqueValues.forEach(val => {
+            const exists = savedData.find(item => item.value === val);
+            if (!exists) {
+                savedData.push({ value: val, checked: true });
+            }
+        });
+
+        //排序 多页中 统一后缀和类型顺序
+        savedData.sort((a, b) => {
+            if (a.value === 'Unknown') return 1;
+            if (b.value === 'Unknown') return -1;
+            return a.value.localeCompare(b.value);
+        });
+
         const filterContainer = document.querySelector(`#${filterId}`);
-        uniqueValues.forEach(value => {
-            if (filterContainer.querySelector(`input[value="${value}"]`)) return;
+        savedData.forEach(item => {
+            if (filterContainer.querySelector(`input[value="${item.value}"]`)) return;
+
             const label = document.createElement('label');
-            label.innerHTML = `<input type="checkbox" name="${property}" value="${value}" checked>${value == 'Unknown' ? value : value.toLowerCase()}`;
-            label.querySelector('input').addEventListener('click', () => this.updateFileList());
+            const isChecked = item.checked ? 'checked' : '';
+            const displayText = item.value === 'Unknown' ? item.value : item.value.toLowerCase();
+            label.innerHTML = `<input type="checkbox" name="${property}" value="${item.value}" ${isChecked}>${displayText}`;
+            const checkbox = label.querySelector('input');
+            checkbox.addEventListener('click', (e) => {
+                const targetItem = savedData.find(d => d.value === e.target.value);
+                if (targetItem) {
+                    targetItem.checked = e.target.checked;
+                }
+                sessionStorage.setItem(`preview_${property}_filters`, JSON.stringify(savedData));
+                this.updateFileList();
+            });
             filterContainer.appendChild(label);
+        });
+        sessionStorage.setItem(`preview_${property}_filters`, JSON.stringify(savedData));
+    }
+
+    setOptions() {
+        if (G.previewShowTitle) {
+            document.querySelector('#showTitle').checked = true;
+            this.showTitle = true;
+        }
+        if (G.previewDeleteDuplicateFilenames) {
+            document.querySelector('#deleteDuplicateFilenames').checked = true;
+            this.deleteDuplicateFilenames = true;
+        }
+        const previewSort = sessionStorage.getItem("previewSort");
+        const previewOrder = sessionStorage.getItem("previewOrder");
+        document.querySelectorAll(".sort-options input").forEach(input => {
+            if (input.value === previewSort || input.value === previewOrder) {
+                input.checked = true;
+            }
         });
     }
 
@@ -461,14 +593,18 @@ class FilePreview {
         container.appendChild(fragment);
     }
     /**
-     * 修剪文件名
+     * 修整数据
      * @param {Object} data 数据
      */
-    trimFileName(data) {
+    trimData(data) {
         data._title = data.title;
         data.title = stringModify(data.title);
 
         data.name = isEmpty(data.name) ? data.title + '.' + data.ext : decodeURIComponent(stringModify(data.name));
+
+        Object.defineProperty(data, "pageDOM", {
+            get: () => { return this.sourcePageDOM; }
+        });
 
         data.downFileName = G.TitleName ? templates(G.downFileName, data) : data.name;
         data.downFileName = filterFileName(data.downFileName);
@@ -477,6 +613,7 @@ class FilePreview {
         }
         data.ext = data.ext ? data.ext : 'Unknown';
         data.type = data.type ? data.type : 'Unknown';
+        data.duration = data.duration ? data.duration : -1;
         return data;
     }
     /**
@@ -497,7 +634,7 @@ class FilePreview {
         if (this.currentRange) {
             this.originalItems = this.originalItems.slice(this.currentRange.start, this.currentRange.end ?? this.originalItems.length);
         }
-        this.originalItems = this.originalItems.map(data => this.trimFileName(data));
+        this.originalItems = this.originalItems.map(data => this.trimData(data));
         this.fileItems = [...this.originalItems];
         setHeaders(this.fileItems, null, this.tab.id);
 
@@ -540,42 +677,39 @@ class FilePreview {
             video.play();
         }
     }
+
     /**
      * 生成预览video标签
      * @param {Object} item 数据
      */
     async generatePreview(item) {
         return new Promise((resolve, reject) => {
-            const getVideoInfo = (video) => {
-                video.pause();
-                videoInfo.height = video.videoHeight;
-                videoInfo.width = video.videoWidth;
-
-                if (video.duration && video.duration != Infinity) {
-                    videoInfo.duration = secToTime(video.duration);
-                }
-
-                // 判断是否为音频文件
-                if (item.type?.startsWith('audio/') || ['mp3', 'wav', 'm4a', 'aac', 'ogg'].includes(item.ext)) {
-                    videoInfo.type = 'audio';
-                    videoInfo.video = null;
-                    videoInfo.height = 0;
-                    videoInfo.width = 0;
-                }
-                resolve(videoInfo);
-            };
             const video = document.createElement('video');
+            const videoInfo = { video: video, height: 0, width: 0, duration: 0, type: 'video' };
+
             video.muted = true;
             video.playsInline = true;
             video.loop = true;
             video.preload = 'metadata';
             video.addEventListener('loadedmetadata', () => {
                 video.currentTime = 0.5;
-                if (video.videoHeight && video.videoWidth) {
-                    getVideoInfo(video);
-                } else {
-                    setTimeout(getVideoInfo, 500, video);
-                }
+                setTimeout(() => {
+                    video.pause();
+                    videoInfo.height = video.videoHeight;
+                    videoInfo.width = video.videoWidth;
+                    if (video.duration && video.duration != Infinity) {
+                        videoInfo._duration = video.duration;
+                        videoInfo.duration = secToTime(video.duration);
+                    }
+                    // 判断是否为音频文件
+                    if (item.type?.startsWith('audio/') || ['mp3', 'wav', 'm4a', 'aac', 'ogg'].includes(item.ext)) {
+                        videoInfo.type = 'audio';
+                        videoInfo.video = null;
+                        videoInfo.height = 0;
+                        videoInfo.width = 0;
+                    }
+                    resolve(videoInfo);
+                }, (video.videoHeight && video.videoWidth) ? 0 : 500);
             });
 
             let hls = null;
@@ -585,7 +719,6 @@ class FilePreview {
                 video.remove();
             };
 
-            const videoInfo = { video: video, height: 0, width: 0, duration: 0, type: 'video' };
             // 处理HLS视频
             if (isM3U8(item)) {
                 if (!Hls.isSupported()) {
@@ -647,6 +780,7 @@ class FilePreview {
         });
         // 填写时长
         if (item.previewVideo.duration) {
+            item.duration = item.previewVideo._duration;
             item.html.querySelector('.file-info').textContent += ` / ${item.previewVideo.duration}`;
         }
 
@@ -791,7 +925,7 @@ class FilePreview {
                     rect.top + window.scrollY < top + height &&
                     rect.top + rect.height + window.scrollY > top) {
                     item.selected = true;
-                } else {
+                } else if (!this.ctrlKeyPressed) {
                     item.selected = false;
                 }
             });
@@ -822,7 +956,7 @@ class FilePreview {
             tabid: data.tabId == -1 ? this._tabId : data.tabId,
             initiator: data.initiator,
             requestHeaders: data.requestHeaders ? JSON.stringify(data.requestHeaders) : undefined,
-            ...Object.fromEntries(Object.entries(options).map(([key, value]) => [key, typeof value === 'boolean' ? 1 : value])),
+            ...Object.fromEntries(Object.entries(options).map(([key, value]) => [key, typeof value === 'boolean' ? (value ? 1 : 0) : value])),
         })}`
         chrome.tabs.create({ url: url, index: this.tab.index + 1, active: !options.autoDown });
     }
@@ -831,7 +965,7 @@ class FilePreview {
      * @param {String} message 提示信息
      * @param {Number} sec 显示时间
      */
-    alert(message, sec = 1000) {
+    alert = (message, sec = 1000) => {
         let toast = document.querySelector('.alert-box');
         if (!toast) {
             toast = document.createElement('div');
@@ -857,7 +991,7 @@ class FilePreview {
             return;
         }
         setHeaders(data, null, this.tab.id);
-        this.originalItems.push(this.trimFileName(data));
+        this.originalItems.push(this.trimData(data));
 
         // this.startPreviewGeneration(); 防抖
         clearTimeout(this.pushDebounce);
@@ -910,6 +1044,12 @@ class FilePreview {
         this.updateFileList();
     }
 
+    // 删除预览失败的文件
+    removeFailedPreviewFiles() {
+        this.originalItems = this.originalItems.filter(item => !item.previewVideoError);
+        this.updateFileList();
+    }
+
     // 脚本
     srciptList() {
         document.querySelectorAll("[type='script']").forEach((script) => {
@@ -942,6 +1082,19 @@ class FilePreview {
     checkVersion() {
         if (G.version < 102 || (G.isFirefox && G.version < 128)) {
             document.querySelectorAll("[type='script']").forEach(script => script.style.display = 'none');
+        }
+    }
+
+    // 获取源页面DOM
+    async getSourcePageDOM() {
+        if (!G.getHtmlDOM) { return; }
+        try {
+            const response = await chrome.tabs.sendMessage(this._tabId, { Message: "getPage" }, { frameId: 0 });
+            this.sourcePageDOM = new DOMParser().parseFromString(response, 'text/html');
+            return this.sourcePageDOM;
+        } catch (error) {
+            console.warn("Failed to get source page DOM:", error);
+            throw error;
         }
     }
 }

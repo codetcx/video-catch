@@ -17,7 +17,7 @@ if (!chrome.downloads) {
             a.href = options.url;
             a.download = options.filename;
             a.click();
-            delete a;
+            a = null;
             callback && callback();
         },
         onChanged: { addListener: function () { } },
@@ -26,7 +26,7 @@ if (!chrome.downloads) {
     }
 }
 // 兼容 114版本以下没有chrome.sidePanel
-if (!chrome.sidePanel) {
+if (!chrome.sidePanel || !chrome.sidePanel.setPanelBehavior) {
     chrome.sidePanel = {
         setOptions: function (options) { },
         setPanelBehavior: function (options) { },
@@ -51,6 +51,12 @@ G.requestHeaders = new Map();   // 临时储存请求头
 G.urlMap = new Map();   // url查重map
 G.deepSearchTemporarilyClose = null; // 深度搜索临时变量
 
+// 避免抓取列表
+G.damnUrl = [
+    /^https:\/\/.*\.douyin\.com\/.*$/i,
+];
+G.damnUrlSet = new Set();
+
 // 初始化当前tabId
 chrome.tabs.query({ active: true, currentWindow: true }, function (tabs) {
     if (tabs[0] && tabs[0].id) {
@@ -66,51 +72,55 @@ G.isMobile = /Mobile|Android|iPhone|iPad/i.test(navigator.userAgent);
 // 所有设置变量 默认值
 G.OptionLists = {
     Ext: [
-        { "ext": "flv", "size": 0, "state": true },
-        { "ext": "hlv", "size": 0, "state": true },
-        { "ext": "f4v", "size": 0, "state": true },
-        { "ext": "mp4", "size": 0, "state": true },
-        { "ext": "mp3", "size": 0, "state": true },
-        { "ext": "wma", "size": 0, "state": true },
-        { "ext": "wav", "size": 0, "state": true },
-        { "ext": "m4a", "size": 0, "state": true },
-        { "ext": "ts", "size": 0, "state": false },
-        { "ext": "webm", "size": 0, "state": true },
-        { "ext": "ogg", "size": 0, "state": true },
-        { "ext": "ogv", "size": 0, "state": true },
-        { "ext": "acc", "size": 0, "state": true },
-        { "ext": "mov", "size": 0, "state": true },
-        { "ext": "mkv", "size": 0, "state": true },
-        { "ext": "m4s", "size": 0, "state": true },
-        { "ext": "m3u8", "size": 0, "state": true },
-        { "ext": "m3u", "size": 0, "state": true },
-        { "ext": "mpeg", "size": 0, "state": true },
-        { "ext": "avi", "size": 0, "state": true },
-        { "ext": "wmv", "size": 0, "state": true },
-        { "ext": "asf", "size": 0, "state": true },
-        { "ext": "movie", "size": 0, "state": true },
-        { "ext": "divx", "size": 0, "state": true },
-        { "ext": "mpeg4", "size": 0, "state": true },
-        { "ext": "vid", "size": 0, "state": true },
-        { "ext": "aac", "size": 0, "state": true },
-        { "ext": "mpd", "size": 0, "state": true },
-        { "ext": "weba", "size": 0, "state": true },
-        { "ext": "opus", "size": 0, "state": true },
+        { "ext": "flv", "size": 0, "operator": ">=", "unit": "KB", "state": true },
+        { "ext": "hlv", "size": 0, "operator": ">=", "unit": "KB", "state": true },
+        { "ext": "f4v", "size": 0, "operator": ">=", "unit": "KB", "state": true },
+        { "ext": "mp4", "size": 0, "operator": ">=", "unit": "KB", "state": true },
+        { "ext": "mp3", "size": 0, "operator": ">=", "unit": "KB", "state": true },
+        { "ext": "wma", "size": 0, "operator": ">=", "unit": "KB", "state": true },
+        { "ext": "wav", "size": 0, "operator": ">=", "unit": "KB", "state": true },
+        { "ext": "m4a", "size": 0, "operator": ">=", "unit": "KB", "state": true },
+        { "ext": "ts", "size": 0, "operator": ">=", "unit": "KB", "state": false },
+        { "ext": "webm", "size": 0, "operator": ">=", "unit": "KB", "state": true },
+        { "ext": "ogg", "size": 0, "operator": ">=", "unit": "KB", "state": true },
+        { "ext": "ogv", "size": 0, "operator": ">=", "unit": "KB", "state": true },
+        { "ext": "acc", "size": 0, "operator": ">=", "unit": "KB", "state": true },
+        { "ext": "mov", "size": 0, "operator": ">=", "unit": "KB", "state": true },
+        { "ext": "mkv", "size": 0, "operator": ">=", "unit": "KB", "state": true },
+        { "ext": "m4s", "size": 0, "operator": ">=", "unit": "KB", "state": true },
+        { "ext": "m3u8", "size": 0, "operator": ">=", "unit": "KB", "state": true },
+        { "ext": "m3u", "size": 0, "operator": ">=", "unit": "KB", "state": true },
+        { "ext": "mpeg", "size": 0, "operator": ">=", "unit": "KB", "state": true },
+        { "ext": "avi", "size": 0, "operator": ">=", "unit": "KB", "state": true },
+        { "ext": "wmv", "size": 0, "operator": ">=", "unit": "KB", "state": true },
+        { "ext": "asf", "size": 0, "operator": ">=", "unit": "KB", "state": true },
+        { "ext": "movie", "size": 0, "operator": ">=", "unit": "KB", "state": true },
+        { "ext": "divx", "size": 0, "operator": ">=", "unit": "KB", "state": true },
+        { "ext": "mpeg4", "size": 0, "operator": ">=", "unit": "KB", "state": true },
+        { "ext": "vid", "size": 0, "operator": ">=", "unit": "KB", "state": true },
+        { "ext": "aac", "size": 0, "operator": ">=", "unit": "KB", "state": true },
+        { "ext": "mpd", "size": 0, "operator": ">=", "unit": "KB", "state": true },
+        { "ext": "weba", "size": 0, "operator": ">=", "unit": "KB", "state": true },
+        { "ext": "opus", "size": 0, "operator": ">=", "unit": "KB", "state": true },
+        { "ext": "srt", "size": 0, "operator": ">=", "unit": "KB", "state": false },
+        { "ext": "vtt", "size": 0, "operator": ">=", "unit": "KB", "state": false },
     ],
     Type: [
-        { "type": "audio/*", "size": 0, "state": true },
-        { "type": "video/*", "size": 0, "state": true },
-        { "type": "application/ogg", "size": 0, "state": true },
-        { "type": "application/vnd.apple.mpegurl", "size": 0, "state": true },
-        { "type": "application/x-mpegurl", "size": 0, "state": true },
-        { "type": "application/mpegurl", "size": 0, "state": true },
-        { "type": "application/octet-stream-m3u8", "size": 0, "state": true },
-        { "type": "application/dash+xml", "size": 0, "state": true },
-        { "type": "application/m4s", "size": 0, "state": true },
+        { "type": "audio/*", "size": 0, "operator": ">=", "unit": "KB", "state": true },
+        { "type": "video/*", "size": 0, "operator": ">=", "unit": "KB", "state": true },
+        { "type": "application/ogg", "size": 0, "operator": ">=", "unit": "KB", "state": true },
+        { "type": "application/vnd.apple.mpegurl", "size": 0, "operator": ">=", "unit": "KB", "state": true },
+        { "type": "application/x-mpegurl", "size": 0, "operator": ">=", "unit": "KB", "state": true },
+        { "type": "application/mpegurl", "size": 0, "operator": ">=", "unit": "KB", "state": true },
+        { "type": "application/octet-stream-m3u8", "size": 0, "operator": ">=", "unit": "KB", "state": true },
+        { "type": "application/dash+xml", "size": 0, "operator": ">=", "unit": "KB", "state": true },
+        { "type": "application/m4s", "size": 0, "operator": ">=", "unit": "KB", "state": true },
     ],
     Regex: [
         { "type": "ig", "regex": "https://cache\\.video\\.[a-z]*\\.com/dash\\?tvid=.*", "ext": "json", "state": false },
         { "type": "ig", "regex": ".*\\.bilivideo\\.(com|cn).*\\/live-bvc\\/.*m4s", "ext": "", "blackList": true, "state": false },
+        { "type": "ig", "regex": "(^https://scontent[a-z0-9-]*\\.cdninstagram\\.com/.*)&bytestart=.*", "ext": "", "blackList": false, "state": false },
+        { "type": "ig", "regex": "(^https://.*\\.fbcdn\\.net/.*)&bytestart=.*", "ext": "", "blackList": false, "state": false },
     ],
     TitleName: false,
     Player: "",
@@ -146,6 +156,7 @@ G.OptionLists = {
     send2localMethod: 'POST',
     send2localBody: '{"action": "${action}", "data": ${data}, "tabId": "${tabId}"}',
     send2localType: 0,
+    send2localHeaders: "",
     popup: false,
     popupMode: 0, // 0:preview.html 1:popup.html 2:window preview.html 3: window popup.html
     invoke: false,
@@ -167,16 +178,36 @@ G.OptionLists = {
     maxLength: G.isMobile ? 999 : 9999,
     sidePanel: false,   // 侧边栏
     deepSearch: false, // 常开深度搜索
+    // MQTT 配置
+    send2MQTT: false,
+    mqttEnable: false,
+    mqttBroker: "test.mosquitto.org",
+    mqttPort: 8081,
+    mqttPath: "/mqtt",
+    mqttProtocol: "wss",
+    mqttClientId: "cat-catch-client",
+    mqttUser: "",
+    mqttPassword: "",
+    mqttTopic: "cat-catch/media",
+    mqttQos: 0,
+    mqttTitleLength: 100,
+    mqttDataFormat: "",
+    getHtmlDOM: false,
+    damn: false,
+    iframeFFmpeg: false,
 };
+
 // 本地储存的配置
 G.LocalVar = {
     featMobileTabId: [],
     featAutoDownTabId: [],
-    mediaControl: { tabid: 0, index: -1 }
+    mediaControl: { tabid: 0, index: -1 },
+    previewShowTitle: false, // 是否显示标题
+    previewDeleteDuplicateFilenames: false, // 是否删除重复文件名
 };
 
 // 102版本以上 非Firefox 开启更多功能
-G.isFirefox = (typeof browser == "object");
+G.isFirefox = navigator.userAgent.includes('Firefox') && (typeof browser !== 'undefined' && !!browser.runtime?.getBrowserInfo);
 G.version = navigator.userAgent.match(/(Chrome|Firefox)\/([\d]+)/);
 G.version = G.version && G.version[2] ? parseInt(G.version[2]) : 93;
 
@@ -194,13 +225,13 @@ G.ffmpegConfig = {
     cacheData: [],
     version: 1,
     get url() {
-        return G.onlineServiceAddress == 0 ? "https://ffmpeg.bmmmd.com/" : "https://ffmpeg2.bmmmd.com/";
+        return G.onlineServiceAddress == 0 ? "https://ffmpeg.bmmmd.com/" : "https://ffmpeg.94cat.com/";
     }
 }
 // streamSaver 边下边存
 G.streamSaverConfig = {
     get url() {
-        return G.onlineServiceAddress == 0 ? "https://stream.bmmmd.com/mitm.html" : "https://stream2.bmmmd.com/mitm.html";
+        return G.onlineServiceAddress == 0 ? "https://stream.bmmmd.com/mitm.html" : "https://ffmpeg.94cat.com/mitm.html";
     }
 }
 
@@ -240,10 +271,26 @@ function InitOptions() {
                 items[key] = G.OptionLists[key];
             }
         }
-        // Ext的Array转为Map类型
-        items.Ext = new Map(items.Ext.map(item => [item.ext, item]));
-        // Type的Array转为Map类型
-        items.Type = new Map(items.Type.map(item => [item.type, { size: item.size, state: item.state }]));
+        // Ext的Array转为Map类型 如果是范围 增加min max属性
+        items.Ext = new Map(items.Ext.map(item => {
+            if (item.operator === undefined) { item.operator = ">="; }
+            if (item.operator === "~") {
+                const [min, max] = item.size.split("-");
+                item.min = min ? parseInt(min) : 0;
+                item.max = max ? parseInt(max) : 0;
+            }
+            return [item.ext, item];
+        }));
+        // Type的Array转为Map类型 如果是范围 增加min max属性
+        items.Type = new Map(items.Type.map(item => {
+            if (item.operator === undefined) { item.operator = ">="; }
+            if (item.operator === "~") {
+                const [min, max] = item.size.split("-");
+                item.min = min ? parseInt(min) : 0;
+                item.max = max ? parseInt(max) : 0;
+            }
+            return [item.type, item];
+        }));
         // 预编译正则匹配
         items.Regex = items.Regex.map(item => {
             let reg = undefined;
@@ -281,8 +328,9 @@ function InitOptions() {
         // 初始化 G.blockUrlSet
         (typeof isLockUrl == 'function') && chrome.tabs.query({}, function (tabs) {
             for (const tab of tabs) {
-                if (tab.url && isLockUrl(tab.url)) {
-                    G.blockUrlSet.add(tab.id);
+                if (tab.url) {
+                    isLockUrl(tab.url) && G.blockUrlSet.add(tab.id);
+                    isDamnUrl(tab.url) && G.damnUrlSet.add(tab.id);
                 }
             }
         });
@@ -307,11 +355,25 @@ chrome.storage.onChanged.addListener(function (changes, namespace) {
     for (let [key, { oldValue, newValue }] of Object.entries(changes)) {
         newValue ??= G.OptionLists[key];
         if (key == "Ext") {
-            G.Ext = new Map(newValue.map(item => [item.ext, item]));
+            G.Ext = new Map(newValue.map(item => {
+                if (item.operator === "~") {
+                    const [min, max] = item.size.split("-");
+                    item.min = min ? parseInt(min) : 0;
+                    item.max = max ? parseInt(max) : 0;
+                }
+                return [item.ext, item];
+            }));
             continue;
         }
         if (key == "Type") {
-            G.Type = new Map(newValue.map(item => [item.type, { size: item.size, state: item.state }]));
+            G.Type = new Map(newValue.map(item => {
+                if (item.operator === "~") {
+                    const [min, max] = item.size.split("-");
+                    item.min = min ? parseInt(min) : 0;
+                    item.max = max ? parseInt(max) : 0;
+                }
+                return [item.type, item];
+            }));
             continue;
         }
         if (key == "Regex") {

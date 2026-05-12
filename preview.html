@@ -41,6 +41,9 @@
                         <label><input type="radio" name="sortField" value="size">
                             <i18n>fileSize</i18n>
                         </label>
+                        <label><input type="radio" name="sortField" value="duration">
+                            <i18n>duration</i18n>
+                        </label>
                         <!-- <label><input type="radio" name="sortField" value="name">
                             文件名
                         </label> -->
@@ -58,8 +61,11 @@
 
             <div class="filter-row">
                 <span data-i18n="option"></span>
-                <label><input type="checkbox" name="showTitle">
+                <label><input type="checkbox" id="showTitle">
                     <i18n>title</i18n>
+                </label>
+                <label><input type="checkbox" id="deleteDuplicateFilenames">
+                    <i18n>deleteDuplicateFilenames</i18n>
                 </label>
             </div>
 
@@ -70,19 +76,19 @@
 
             <div class="filter-row">
                 <span data-i18n="operation"></span>
-                <button class="button" id="select-all" data-i18n="selectAll"></button>
-                <button class="button" id="select-reverse" data-i18n="invertSelection"></button>
-                <button class="button2" id="download-selected" data-i18n="download" disabled></button>
+                <button id="select-all" class="button" data-i18n="selectAll"></button>
+                <button id="select-reverse" class="button" data-i18n="invertSelection"></button>
+                <button id="download-selected" class="button2" data-i18n="download" disabled></button>
                 <button id="merge-download" class="button2" data-i18n="onlineMerge" disabled></button>
                 <button id="copy-selected" class="button2" data-i18n="copy" disabled></button>
                 <button id="delete-selected" class="button2" data-i18n="delete" disabled></button>
                 <button id="aria2-selected" class="button2 hide" disabled>aria2</button>
                 <button id="send-selected" class="button2 hide" data-i18n="send2local" disabled></button>
                 <button id="clear" class="button" data-i18n="clear"></button>
+                <button id="removeFailedPreviewFiles" class="button" data-i18n="removeFailedPreviewFiles"></button>
                 <button id="debug" class="button">debug</button>
                 <button id="search" class="button2" type="script" data-i18n="deepSearch"></button>
                 <button id="catch" class="button2" type="script" data-i18n="cacheCapture"></button>
-                <i18n>defaultPopup</i18n>
                 <label>
                     <input type="checkbox" name="defaultPopup" id="defaultPopup">
                     <i18n>defaultPopup</i18n>
@@ -105,7 +111,8 @@
 
     <script src="lib/base64.js"></script>
     <script src="lib/hls.min.js"></script>
-    <script src="js/pupup-utils.js"></script>
+    <script src="lib/mqtt.min.js"></script>
+    <script src="js/popup-utils.js"></script>
     <script src="js/preview.js"></script>
     <script src="js/i18n.js"></script>
 </body>

@@ -53,6 +53,9 @@
     },
     "reboot": {
       "description": "__MSG_restartExtension__"
+    },
+    "deepSearch": {
+      "description": "__MSG_deepSearch__"
     }
   },
   "host_permissions": [
@@ -72,17 +75,7 @@
       "all_frames": true
     }
   ],
-  "web_accessible_resources": [
-    {
-      "resources": [
-        "catch-script/*"
-      ],
-      "matches": [
-        "<all_urls>"
-      ]
-    }
-  ],
   "default_locale": "en",
-  "version": "2.6.3",
+  "version": "2.6.9",
   "incognito": "split"
 }

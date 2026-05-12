@@ -28,6 +28,8 @@ const allData = new Map([
 const $filter_ext = $("#filter #ext");
 // 储存所有扩展名，保存是否筛选状态 来判断新加入的资源 立刻判断是否需要隐藏
 const filterExt = new Map();
+// 删除重复文件名
+let duplicateFilenamesSet = null;
 // 当前所在页面
 let activeTab = true;
 // 储存下载id
@@ -102,7 +104,7 @@ function AddMedia(data, currentTab = true) {
             <div class="panel-heading">
                 <input type="checkbox" class="DownCheck"/>
                 ${G.ShowWebIco ? `<img class="favicon ${!data.favIconUrl ? "faviconFlag" : ""}" requestId="${data.requestId}" src="${data.favIconUrl}"/>` : ""}
-                <img src="img/regex.png" class="favicon regex ${data.isRegex ? "" : "hide"}" title="${i18n.regexTitle}"/>
+                <img src="img/regex.png" class="regex ${data.isRegex ? "" : "hide"}" title="${i18n.regexTitle}"/>
                 <span class="name ${data.parsing || data.isRegex || data.tabId == -1 ? "bold" : ""}">${trimName}</span>
                 <span class="size ${data.size ? "" : "hide"}">${data.size}</span>
                 <img src="img/copy.png" class="icon copy" id="copy" title="${i18n.copy}"/>
@@ -112,6 +114,7 @@ function AddMedia(data, currentTab = true) {
                 <img src="img/aria2.png" class="icon aria2 ${G.enableAria2Rpc ? "" : "hide"}"" id="aria2" title="Aria2"/>
                 <img src="img/invoke.svg" class="icon invoke ${G.invoke ? "" : "hide"}"" id="invoke" title="${i18n.invoke}"/>
                 <img src="img/send.svg" class="icon send ${G.send2localManual || G.send2local ? "" : "hide"}"" id="send2local" title="${i18n.send2local}"/>
+                <img src="img/mqtt.svg" class="icon mqtt ${G.mqttEnable ? "" : "hide"}" id="mqtt" title="${i18n.send2MQTT}"/>
             </div>
             <div class="url hide">
                 <div id="mediaInfo" data-state="false">
@@ -121,6 +124,7 @@ function AddMedia(data, currentTab = true) {
                 <div class="moreButton">
                     <div id="qrcode"><img src="img/qrcode.png" class="icon qrcode" title="QR Code"/></div>
                     <div id="catDown"><img src="img/cat-down.png" class="icon cat-down" title="${i18n.downloadWithRequestHeader}"/></div>
+                    <div id="catDownFFmpeg"><img src="img/send2ffmpeg.svg" class="icon send2ffmpeg" title="${i18n.sendFfmpeg}"/></div>
                     <div><img src="img/invoke.svg" class="icon invoke" title="${i18n.invoke}"/></div>
                 </div>
                 <a href="${data.url}" target="_blank" download="${data.downFileName}">${data.url}</a>
@@ -209,6 +213,9 @@ function AddMedia(data, currentTab = true) {
     data.html.find("#catDown").click(function () {
         catDownload(data);
     });
+    data.html.find("#catDownFFmpeg").click(function () {
+        catDownload(data, { ffmpeg: "addFile" });
+    });
     //点击复制网址
     data.html.find('#copy').click(function () {
         const text = copyLink(data);
@@ -222,7 +229,7 @@ function AddMedia(data, currentTab = true) {
             Tips(i18n.hasSent + JSON.stringify(data), 2000);
         }, function (errMsg) {
             Tips(i18n.sendFailed, 2000);
-            console.log(errMsg);
+            console.error(errMsg);
         });
         return false;
     });
@@ -355,6 +362,36 @@ function AddMedia(data, currentTab = true) {
         return false;
     });
 
+    // MQTT 发送
+    data.html.find("#mqtt").click(function () {
+        const $mqttButton = $(this);
+
+        // 防止重复点击
+        if ($mqttButton.hasClass('mqtt-sending')) {
+            return false;
+        }
+
+        // 禁用按钮并添加发送中状态
+        $mqttButton.addClass('mqtt-sending').prop('disabled', true);
+
+        // 1. 点击后，提示 正在发送到MQTT服务器
+        Tips(i18n.sendingToMQTT || "Sending to MQTT server...", 2000);
+
+        sendToMQTT(data).then(function (success) {
+            // 5. 已发送消息到 MQTT 服务器
+            Tips(i18n.messageSentToMQTT || "Message sent to MQTT server", 2000);
+        }).catch(function (error) {
+            // 失败时显示详细错误信息
+            const errorMsg = error ? error.toString() : (i18n.sendFailed || "Send failed");
+            Tips(errorMsg, 10000);
+            console.error("MQTT send error:", error);
+        }).finally(function () {
+            // 恢复按钮状态
+            $mqttButton.removeClass('mqtt-sending').prop('disabled', false);
+        });
+        return false;
+    });
+
     // 使用Map 储存数据
     allData.get(currentTab).set(data.requestId, data);
 
@@ -377,10 +414,11 @@ function AddMedia(data, currentTab = true) {
         $filter_ext.append(html);
     }
     // 如果被筛选出去 直接隐藏
-    if (!filterExt.get(data.ext)) {
+    if (!filterExt.get(data.ext) || duplicateFilenamesSet?.has(data.name)) {
         data.html.hide();
         data.html.find("input").prop("checked", false);
     }
+    duplicateFilenamesSet && duplicateFilenamesSet.add(data.name);
 
     return data.html;
 }
@@ -493,8 +531,8 @@ $mergeDown.click(function () {
     const taskId = Date.parse(new Date());
     // 都是m3u8 自动合并并发送到ffmpeg
     if (checkedData.every(data => isM3U8(data))) {
-        checkedData.forEach(function (data) {
-            openParser(data, { ffmpeg: "merge", quantity: checkedData.length, taskId: taskId, autoDown: true, autoClose: true });
+        checkedData.forEach(function (data, index) {
+            openParser(data, { ffmpeg: "merge", quantity: checkedData.length, taskId: taskId, autoDown: true, autoClose: true, isMaster: index === 0 });
         });
         return true;
     }
@@ -585,6 +623,21 @@ $("#regular input").bind('keypress', function (event) {
     }
 });
 
+// 删除重复文件名
+$("#duplicateFilenames").click(function () {
+    duplicateFilenamesSet = new Set();
+    getData().forEach(function (value) {
+        if (duplicateFilenamesSet.has(value.name)) {
+            value.html.hide();
+            value.checked = false;
+            return;
+        }
+        duplicateFilenamesSet.add(value.name);
+    });
+    $("#filter").hide();
+    mergeDownButton();
+});
+
 // 清空数据
 $('#Clear').click(function () {
     chrome.runtime.sendMessage({ Message: "clearData", tabId: G.tabId, type: activeTab });
@@ -648,23 +701,25 @@ $("#enable").click(function () {
 });
 // 弹出窗口
 $("#popup").click(function () {
-    switch (G.popupMode) {
-        case 0:
-            chrome.tabs.create({ url: `preview.html?tabId=${G.tabId}` });
-            break;
-        case 1:
-            chrome.tabs.create({ url: `popup.html?tabId=${G.tabId}&type=tab` });
-            break;
-        case 2:
-            chrome.windows.create({ url: `preview.html?tabId=${G.tabId}`, type: "popup", height: 1080, width: 1920 });
-            break;
-        case 3:
-            chrome.windows.create({ url: `popup.html?tabId=${G.tabId}&type=window`, type: "popup", height: 1080, width: 1920 });
-            break;
-        default:
-            chrome.tabs.create({ url: `preview.html?tabId=${G.tabId}` });
-            break;
-    }
+    chrome.tabs.get(G.tabId, function (tab) {
+        switch (G.popupMode) {
+            case 0:
+                chrome.tabs.create({ url: `preview.html?tabId=${G.tabId}`, index: tab.index + 1 });
+                break;
+            case 1:
+                chrome.tabs.create({ url: `popup.html?tabId=${G.tabId}&type=tab`, index: tab.index + 1 });
+                break;
+            case 2:
+                chrome.windows.create({ url: `preview.html?tabId=${G.tabId}`, type: "popup", height: 1080, width: 1920 });
+                break;
+            case 3:
+                chrome.windows.create({ url: `popup.html?tabId=${G.tabId}&type=window`, type: "popup", height: 1080, width: 1920 });
+                break;
+            default:
+                chrome.tabs.create({ url: `preview.html?tabId=${G.tabId}`, index: tab.index + 1 });
+                break;
+        }
+    });
 });
 $("#currentPage").click(function () {
     chrome.tabs.query({ active: true, currentWindow: false }, function (tabs) {
@@ -672,8 +727,22 @@ $("#currentPage").click(function () {
     });
 });
 
-// 手动发送
+// 发送到本地 多个
 $("#send2localSelect").click(function () {
+    if (window.confirm(i18n("send2localTips")) && getData().size > 1) {
+        const checkedData = [];
+        getData().forEach(function (item) {
+            if (item.checked) {
+                checkedData.push(item);
+            }
+        });
+        send2localArray("catch", checkedData, G.tabId).then(function (success) {
+            success && success?.ok && Tips(i18n.hasSent, 1000);
+        }).catch(function (error) {
+            error ? Tips(error, 1000) : Tips(i18n.sendFailed, 1000);
+        });
+        return;
+    }
     getData().forEach(function (item) {
         if (item.checked) {
             send2local("catch", item, item.tabId).then(function (success) {
@@ -684,14 +753,31 @@ $("#send2localSelect").click(function () {
         }
     });
 });
+async function getPageDOM() {
+    try {
+        const result = await new Promise((resolve, reject) => {
+            chrome.tabs.sendMessage(G.tabId, { Message: "getPage" }, { frameId: 0 }, (response) => {
+                if (chrome.runtime.lastError) {
+                    reject(null);
+                } else {
+                    resolve(response);
+                }
+            });
+        });
 
+        return new DOMParser().parseFromString(result, 'text/html');
+    } catch (error) {
+        console.error('Error getting page:', error);
+        return null;
+    }
+}
 // 一些需要等待G变量加载完整的操作
-const interval = setInterval(function () {
+const interval = setInterval(async function () {
     if (!G.initSyncComplete || !G.initLocalComplete || !G.tabId) { return; }
     clearInterval(interval);
 
     if (G.popup && !_tabId) {
-        closeTab();
+        window.close();
         $("#popup").click();
         return;
     }
@@ -705,10 +791,9 @@ const interval = setInterval(function () {
     }
 
     // 获取页面DOM
-    chrome.tabs.sendMessage(G.tabId, { Message: "getPage" }, { frameId: 0 }, function (result) {
-        if (chrome.runtime.lastError) { return; }
-        pageDOM = new DOMParser().parseFromString(result, 'text/html');
-    });
+    if (G.getHtmlDOM) {
+        pageDOM = await getPageDOM();
+    }
     // 填充数据
     chrome.runtime.sendMessage(chrome.runtime.id, { Message: "getData", tabId: G.tabId }, function (data) {
         if (!data || data === "OK") {
@@ -791,6 +876,13 @@ const interval = setInterval(function () {
                 $("#maybeKey").append($maybeKey);
                 UItoggle();
             });
+        }
+    });
+
+    // 是否屏蔽网站
+    chrome.runtime.sendMessage(chrome.runtime.id, { Message: "damnUrlHas" }, function (response) {
+        if (response && G.damn) {
+            $tips.html(i18n("isBlockedSite"));
         }
     });
 }, 0);
@@ -884,7 +976,18 @@ function createCatDownload(data, extra) {
 
 // 提示
 function Tips(text, delay = 200) {
-    $('#TipsFixed').html(text).fadeIn(500).delay(delay).fadeOut(500);
+    // 获取当前提示元素
+    const $tips = $('#TipsFixed');
+
+    // 停止当前所有动画
+    $tips.stop(true, true);
+
+    // 设置新内容并显示
+    $tips
+        .html(text)
+        .fadeIn(500)
+        .delay(delay)
+        .fadeOut(500);
 }
 /*
 * 有资源 隐藏无资源提示

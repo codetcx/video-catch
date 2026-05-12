@@ -1,5 +1,79 @@
 ## 更新说明
 
+### 2.6.8
+
+[Updated] 设置 过滤大小 现在支持使用表达式、范围、单位 例如 `>100 KB` `<1 GB` `=500 KB` `<=500 KB` `500-1000 MB`
+
+[Updated] m3u8解析器 现在支持EXT-X-BYTERANGE标签的m3u8合并下载
+
+[Updated] m3u8解析器 现在可以选择任意切片合并(点击切片地址可以选择或取消该切片)，_现在下载范围修改数字后需点击确认。_
+
+[Added] 添加越南语 感谢 @trongkhiemk3
+
+[Added] m3u8解析器和下载器 现在支持嵌套在线ffmpeg模式 其他设置 - "嵌套在线ffmpeg" 选项。不再单独打开新标签，解决偶尔文件无法发送到在线ffmpeg问题。 (测试中)
+
+[Fixed] 修复 m3u8解析器 某些极端情况下重复下载文件问题。
+
+[Fixed] 修复 录制脚本在firefox无法使用
+
+[Fixed] 修复 标题包含 `/` 字符导致下载失败
+
+### 2.6.7
+
+[Fixed] 修复深度搜索某些情况下运行错误
+
+### 2.6.6
+
+[Updated] 感谢 @Oleada1 完善翻译
+
+[Updated] 增强 深度搜索 现在可以找到更多资源
+
+[Fixed] 修复 firefox无法视频录制问题
+
+[Fixed] 修复 录制视频 无法弹出下载问题
+
+[Fixed] 修复 深度搜索 导致网页无法正常使用问题
+
+[Fixed] 修复 屏蔽列表 失效问题
+
+[Fixed] 修复 edge Brave等浏览器 使用在线ffmpeg 文件为空问题
+
+### 2.6.5
+
+[Added] 部分网站不希望被本扩展抓取 添加 全局强制屏蔽 [屏蔽列表](https://o2bmm.gitbook.io/cat-catch/blockedsite)
+
+[Added] 增加土耳其语 感谢 @ilker-binzet
+
+[Added] 增加西班牙语 感谢 @Oleada1
+
+[Fixed] 部分浏览器 侧边栏无法使用问题
+
+[Fixed] 发送到 Aria2 User-Agent 传递错误
+
+[Fixed] 模板标签替换 双引号处理错误
+
+[Fixed] 导入配置时部分设置丢失问题
+
+[Fixed] 深度搜索导致部分网站无法正常使用问题
+
+### 2.6.4
+
+[Updated] webrtc 录制脚本 更新
+
+[Updated] 深度搜索脚本 更新
+
+[Updated] 更新日语 感谢@hmaoraze
+
+[Added] 支持 MQTT 协议 感谢@jetsung
+
+[Added] 筛选 删除重复文件名
+
+[Added] 始终打开 深度搜索 选项 (慎用)
+
+[Added] 弹出模式 可选择页面
+
+[Added] 筛选页面 支持时长排序
+
 ### 2.6.3
 
 [Fixed] Chromium 114 版本以下缺少 `sidePanel` 功能，导致扩展无法使用

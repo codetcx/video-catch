@@ -74,14 +74,19 @@ chrome.webRequest.onErrorOccurred.addListener(
 );
 
 function findMedia(data, isRegex = false, filter = false, timer = false) {
-    if (timer) { return; }
     // Service Worker被强行杀死之后重新自我唤醒，等待全局变量初始化完成。
     if (!G || !G.initSyncComplete || !G.initLocalComplete || G.tabId == undefined || cacheData.init) {
+        if (timer) { return; }
         setTimeout(() => {
             findMedia(data, isRegex, filter, true);
-        }, 233);
+        }, 500);
         return;
     }
+
+    if (G.damn && G.damnUrlSet.has(data.tabId)) {
+        return;
+    }
+
     // 检查 是否启用 是否在当前标签是否在屏蔽列表中
     const blockUrlFlag = data.tabId && data.tabId > 0 && G.blockUrlSet.has(data.tabId);
     if (!G.enable || (G.blockUrlWhite ? !blockUrlFlag : blockUrlFlag)) {
@@ -296,10 +301,15 @@ function save(tabId) {
     clearTimeout(debounce);
     debounceTime = Date.now();
     debounceCount = 0;
-    (chrome.storage.session ?? chrome.storage.local).set({ MediaData: cacheData }, function () {
-        chrome.runtime.lastError && console.log(chrome.runtime.lastError);
-    });
-    cacheData[tabId] && SetIcon({ number: cacheData[tabId].length, tabId: tabId });
+    if (cacheData[tabId]) {
+        // 单个标签数据超过99条 不再保存到storage
+        if (cacheData[tabId]?.length <= 99) {
+            (chrome.storage.session ?? chrome.storage.local).set({ MediaData: cacheData }, function () {
+                chrome.runtime.lastError && console.log(chrome.runtime.lastError);
+            });
+        }
+        SetIcon({ number: cacheData[tabId].length, tabId: tabId });
+    }
 }
 
 /**
@@ -407,6 +417,9 @@ chrome.runtime.onMessage.addListener(function (Message, sender, sendResponse) {
     }
     // 对tabId的标签 脚本注入或删除
     if (Message.Message == "script") {
+        if (G.damn && G.damnUrlSet.has(Message.tabId)) {
+            return;
+        }
         if (!G.scriptList.has(Message.script)) {
             sendResponse("error no exists");
             return false;
@@ -528,6 +541,10 @@ chrome.runtime.onMessage.addListener(function (Message, sender, sendResponse) {
         sendResponse("ok");
         return true;
     }
+    if (Message.Message == "damnUrlHas") {
+        sendResponse(G.damnUrlSet.has(Message.tabId));
+        return true;
+    }
 });
 
 // 选定标签 更新G.tabId
@@ -550,16 +567,16 @@ chrome.tabs.onActivated.addListener(function (activeInfo) {
 });
 
 // 切换窗口，更新全局变量G.tabId
-// chrome.windows.onFocusChanged.addListener(function (activeInfo) {
-//     if (activeInfo == -1) { return; }
-//     chrome.tabs.query({ active: true, windowId: activeInfo }, function (tabs) {
-//         if (tabs[0] && tabs[0].id) {
-//             G.tabId = tabs[0].id;
-//         } else {
-//             G.tabId = -1;
-//         }
-//     });
-// }, { filters: ["normal"] });
+chrome.windows.onFocusChanged.addListener(function (activeInfo) {
+    if (activeInfo == -1) { return; }
+    chrome.tabs.query({ active: true, windowId: activeInfo }, function (tabs) {
+        if (tabs[0] && tabs[0].id) {
+            G.tabId = tabs[0].id;
+        } else {
+            G.tabId = -1;
+        }
+    });
+}, { filters: ["normal"] });
 
 /**
  * 监听 标签页面更新
@@ -568,6 +585,7 @@ chrome.tabs.onActivated.addListener(function (activeInfo) {
  */
 chrome.tabs.onUpdated.addListener(function (tabId, changeInfo, tab) {
     if (isSpecialPage(tab.url) || tabId <= 0 || !G.initSyncComplete) { return; }
+    // console.log('onUpdated', tabId, changeInfo, tab);
     if (changeInfo.status && changeInfo.status == "loading" && G.autoClearMode == 2) {
         G.urlMap.delete(tabId);
         chrome.alarms.get("save", function (alarm) {
@@ -579,10 +597,17 @@ chrome.tabs.onUpdated.addListener(function (tabId, changeInfo, tab) {
         });
     }
     // 检查当前标签是否在屏蔽列表中
-    if (changeInfo.url && tabId > 0 && G.blockUrl.length) {
-        G.blockUrlSet.delete(tabId);
-        if (isLockUrl(changeInfo.url)) {
-            G.blockUrlSet.add(tabId);
+    if (changeInfo.url && tabId > 0) {
+        if (G.blockUrl.length) {
+            G.blockUrlSet.delete(tabId);
+            if (isLockUrl(changeInfo.url)) {
+                G.blockUrlSet.add(tabId);
+            }
+        }
+
+        G.damnUrlSet.delete(tabId);
+        if (isDamnUrl(changeInfo.url)) {
+            G.damnUrlSet.add(tabId);
         }
     }
     chrome.sidePanel.setOptions({
@@ -599,12 +624,18 @@ chrome.tabs.onUpdated.addListener(function (tabId, changeInfo, tab) {
  */
 chrome.webNavigation.onCommitted.addListener(function (details) {
     if (isSpecialPage(details.url) || details.tabId <= 0 || !G.initSyncComplete) { return; }
+    // console.log('onCommitted', details);
 
     // 刷新页面 检查是否在屏蔽列表中
-    if (details.frameId == 0 && details.transitionType == "reload") {
+    if (details.frameId == 0) {
         G.blockUrlSet.delete(details.tabId);
         if (isLockUrl(details.url)) {
             G.blockUrlSet.add(details.tabId);
+        }
+
+        G.damnUrlSet.delete(details.tabId);
+        if (isDamnUrl(details.url)) {
+            G.damnUrlSet.add(details.tabId);
         }
     }
 
@@ -662,6 +693,7 @@ chrome.tabs.onRemoved.addListener(function (tabId) {
     });
     if (G.initSyncComplete) {
         G.blockUrlSet.has(tabId) && G.blockUrlSet.delete(tabId);
+        G.damnUrlSet.has(tabId) && G.damnUrlSet.delete(tabId);
     }
 });
 
@@ -693,6 +725,17 @@ chrome.commands.onCommand.addListener(function (command) {
         chrome.action.setIcon({ path: G.enable ? "/img/icon.png" : "/img/icon-disable.png" });
     } else if (command == "reboot") {
         chrome.runtime.reload();
+    } else if (command == "deepSearch") {
+        const script = G.scriptList.get("search.js");
+        const scriptTabid = script.tabId;
+        if (scriptTabid.has(G.tabId)) {
+            scriptTabid.delete(G.tabId);
+            G.deepSearchTemporarilyClose = G.tabId;
+            chrome.tabs.reload(G.tabId, { bypassCache: true });
+            return;
+        }
+        scriptTabid.add(G.tabId);
+        chrome.tabs.reload(G.tabId, { bypassCache: true });
     }
 });
 
@@ -712,6 +755,37 @@ chrome.webNavigation.onCompleted.addListener(function (details) {
     }
 });
 
+// 操作符检查
+function operatorCheck(size, Obj) {
+    const unitNumber = {
+        "B": 1,
+        "BYTE": 1,
+        "KB": 1024,
+        "MB": 1048576,
+        "GB": 1073741824
+    };
+    const unit = (Obj.unit || "B");
+    const targetSize = Obj.size * (unitNumber[unit] || 1);
+    switch (Obj.operator) {
+        case "=":
+            return size == targetSize;
+        case "<":
+            return size < targetSize;
+        case ">":
+            return size > targetSize;
+        case "<=":
+            return size <= targetSize;
+        case ">=":
+            return size >= targetSize;
+        case "!=":
+            return size != targetSize;
+        case "~":
+            return (Obj.min ? size >= Obj.min * (unitNumber[unit] || 1) : true) && (Obj.max ? size <= Obj.max * (unitNumber[unit] || 1) : true);
+        default:
+            return size <= targetSize;
+    }
+}
+
 /**
  * 检查扩展名和大小
  * @param {String} ext 
@@ -722,7 +796,9 @@ function CheckExtension(ext, size) {
     const Ext = G.Ext.get(ext);
     if (!Ext) { return false; }
     if (!Ext.state) { return "break"; }
-    if (Ext.size != 0 && size != undefined && size <= Ext.size * 1024) { return "break"; }
+    if (Ext.size != 0 && size != undefined && !operatorCheck(size, Ext)) {
+        return "break";
+    }
     return true;
 }
 
@@ -736,7 +812,9 @@ function CheckType(dataType, dataSize) {
     const typeInfo = G.Type.get(dataType.split("/")[0] + "/*") || G.Type.get(dataType);
     if (!typeInfo) { return false; }
     if (!typeInfo.state) { return "break"; }
-    if (typeInfo.size != 0 && dataSize != undefined && dataSize <= typeInfo.size * 1024) { return "break"; }
+    if (typeInfo.size != 0 && dataSize != undefined && !operatorCheck(dataSize, typeInfo)) {
+        return "break";
+    }
     return true;
 }
 
