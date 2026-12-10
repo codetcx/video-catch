@@ -9,9 +9,11 @@ let tsAddArg = params.get("tsAddArg");  // 自定义 切片参数
 let autoReferer = params.get("autoReferer");    // 是否已经自动调整 referer
 const tabId = parseInt(params.get("tabid"));    // 资源所在的标签页ID 用来获取密钥
 const key = params.get("key");  // 自定义密钥
+const _autoDown = params.get("autoDown");  //是否自动下载
 let autoDown = params.get("autoDown");  //是否自动下载
 const autoClose = params.get("autoClose");  // 下载完是否关闭页面
 let retryCount = parseInt(params.get("retryCount"));  // 重试次数
+const _getMpdId = parseInt(params.get("getMpdId"));  // 从mpd页面传入的 m3u8 解析
 
 const _isMaster = params.get("isMaster");   // 是否为主任务
 
@@ -59,11 +61,13 @@ setRequestHeaders(requestHeaders, () => {
     });
 });
 
+
 // 默认设置
 const allOption = {
     addParam: false,
     fold: !G.isMobile,
     m3u8dlRE: false,
+    M3u8HideDownloadedSegments: true,
 };
 /* m3u8 解析工具 */
 const hls = new Hls({
@@ -116,8 +120,8 @@ function init() {
     // 获取页面DOM
     if (tabId && tabId != -1) {
         chrome.tabs.sendMessage(parseInt(tabId), { Message: "getPage" }, { frameId: 0 }, function (result) {
-            if (chrome.runtime.lastError) { return; }
-            _data.pageDOM = new DOMParser().parseFromString(result, 'text/html');
+            if (chrome.runtime.lastError || isEmpty(result)) { return; }
+            _data.pageDOM = new DOMParser().parseFromString(sanitizeHtmlString(result), 'text/html');
         });
     }
     loadCSS();
@@ -161,7 +165,7 @@ function init() {
     // 填充重试次数
     retryCount && $("#retryCount").val(retryCount);
 
-    if (isEmpty(_m3u8Url)) {
+    if (isEmpty(_m3u8Url) || _getMpdId) {
         $("#loading").hide(); $("#m3u8Custom").show();
 
         $("#uploadM3U8").change(function (event) {
@@ -187,48 +191,58 @@ function init() {
 
             if (m3u8Text == "") { return; }
 
-            // // 批量生成切片链接 解析range标签
+            // 批量生成切片链接 解析range标签
             if (m3u8Text.includes('${range:')) {
-                const rangePattern = /\$\{range:(\d+)-(\d+|\?),?(\d+)?\}/;
-                const match = m3u8Text.match(rangePattern);
-                if (!match) { return; }
-                const start = parseInt(match[1]);
-                let end = match[2];
-                const padding = match[3] ? parseInt(match[3]) : 0;
+                const rangePattern = /\$\{range:(\d+)-(\d+|\?),?(\d+)?\}/g;
+                const matches = [...m3u8Text.matchAll(rangePattern)];
+                if (!matches.length) return;
+
+                const tags = matches.map(m => ({
+                    start: parseInt(m[1]),
+                    end: m[2] === '?' ? Infinity : parseInt(m[2]),
+                    pad: m[3] ? parseInt(m[3]) : 0,
+                    isOpen: m[2] === '?'
+                }));
+
+                const hasOpen = tags.some(t => t.isOpen);
                 const urls = [];
+                const generatedSet = new Set();
+                let n = 0;
+                const maxUrls = 9999;
+
                 $("#m3u8Text").val(i18n.loadingData);
 
-                if (end === "?") {
-                    let i = start;
-                    while (true) {
-                        let number = i.toString();
-                        if (padding > 0) {
-                            number = number.padStart(padding, '0');
+                while (urls.length < maxUrls) {
+                    const values = tags.map(t => {
+                        if (t.isOpen) {
+                            return (t.start + n).toString().padStart(t.pad, '0');
+                        } else {
+                            const len = t.end - t.start + 1;
+                            return (t.start + (n % len)).toString().padStart(t.pad, '0');
                         }
-                        const url = m3u8Text.replace(rangePattern, number);
+                    });
+
+                    let idx = 0;
+                    const url = m3u8Text.replace(rangePattern, () => values[idx++]);
+
+                    if (generatedSet.has(url)) break;
+                    generatedSet.add(url);
+
+                    // 探查模式需要fetch验证
+                    if (hasOpen) {
                         try {
                             const response = await fetch(url, { method: 'HEAD' });
-                            if (!response.ok) {
-                                break;
-                            }
-                            urls.push(url);
-                        } catch (error) { break; }
-
-                        i++;
-                        // 防止死循环 最大9999个
-                        if (urls.length >= 9999) { break; }
-                    }
-                } else {
-                    end = parseInt(end);
-                    for (let i = start; i <= end; i++) {
-                        let number = i.toString();
-                        if (padding > 0) {
-                            number = number.padStart(padding, '0');
+                            if (!response.ok) break;
+                        } catch {
+                            break;
                         }
-                        urls.push(m3u8Text.replace(rangePattern, number));
                     }
+
+                    urls.push(url);
+                    n++;
                 }
-                if (urls && urls.length) {
+
+                if (urls.length) {
                     m3u8Text = urls.join("\n\n");
                     $("#m3u8Text").val(m3u8Text);
                 } else {
@@ -239,7 +253,8 @@ function init() {
             }
 
             // 只有一个链接 后缀为m3u8 直接解析
-            if (m3u8Text.split("\n").length == 1 && (GetExt(m3u8Text) == "m3u8" || GetExt(m3u8Text) == "txt")) {
+            const urlExt = GetExt(m3u8Text);
+            if (m3u8Text.split("\n").length == 1 && (urlExt == "m3u8" || urlExt == "m3u" || urlExt == "txt")) {
                 let url = "m3u8.html?url=" + encodeURIComponent(m3u8Text);
                 if (referer) {
                     if (referer.startsWith("http")) {
@@ -260,7 +275,7 @@ function init() {
                 m3u8Text += "#EXT-X-TARGETDURATION:233\n";
                 for (let ts of tsList) {
                     if (ts) {
-                        m3u8Text += "#EXTINF:1\n";
+                        m3u8Text += "#EXTINF:15\n";
                         m3u8Text += ts + "\n";
                     }
                 }
@@ -275,17 +290,27 @@ function init() {
             hls.loadSource(_m3u8Url);
             $("#m3u8Custom").hide();
         });
+
         // 从mpd解析器读取数据
-        const getId = parseInt(params.get("getId"));
-        if (getId) {
-            chrome.tabs.sendMessage(getId, "getM3u8", function (result) {
+        if (_getMpdId) {
+            chrome.tabs.sendMessage(_getMpdId, "getM3u8", function (result) {
                 $("#m3u8Text").val(result.m3u8Content);
                 $("#parse").click();
                 $("#info").html(result.mediaInfo);
             });
         }
     } else {
-        hls.loadSource(_m3u8Url);
+        /*
+        * firefox 不允许直接下载跨域blob内容 由content-script获取blob内容发回页面
+        */
+        if (_m3u8Url.startsWith("blob:") && G.isFirefox) {
+            chrome.tabs.sendMessage(tabId, { Message: "getM3u8Text", url: _m3u8Url }, function (result) {
+                const blobUrl = URL.createObjectURL(new Blob([new TextEncoder("utf-8").encode(result)]));
+                hls.loadSource(blobUrl);
+            });
+        } else {
+            hls.loadSource(_m3u8Url);
+        }
     }
 
     G.saveAs && $("#saveAs").prop("checked", true);
@@ -310,8 +335,9 @@ channel.onmessage = (event) => {
 
 // 监听 MANIFEST_LOADED 装载解析的m3u8 URL
 hls.on(Hls.Events.MANIFEST_LOADED, function (event, data) {
-    $("#m3u8_url").attr("href", data.url).html(data.url);
+    $("#m3u8_url").attr("href", data.url).text(data.url);
 });
+
 
 // 监听 MANIFEST_PARSED m3u8解析完成
 hls.on(Hls.Events.MANIFEST_PARSED, function (event, data) {
@@ -330,8 +356,8 @@ hls.on(Hls.Events.MANIFEST_PARSED, function (event, data) {
             maxBandwidth = Math.max(maxBandwidth, item.attrs.BANDWIDTH);
             if (maxBandwidth == item.attrs.BANDWIDTH) { dataMerge.video = item; }   // 默选择码率最大的
             const html = $(`<div class="block">
-                    <div><label class="more_class"><input type="radio" name="more_video" ${maxBandwidth == item.attrs.BANDWIDTH ? "checked" : ""}/>${item.attrs.RESOLUTION ? i18n.resolution + ":" + item.attrs.RESOLUTION : ""}${item.attrs.BANDWIDTH ? " | " + i18n.bitrate + ":" + (parseInt(item.attrs.BANDWIDTH / 1000) + " Kbps") : ""}</label></div>
-                    <a href="${url}">${name}</a>
+                    <div><label class="more_class"><input type="radio" name="more_video" ${maxBandwidth == item.attrs.BANDWIDTH ? "checked" : ""}/>${item.attrs.RESOLUTION ? i18n.resolution + ":" + escapeHtml(item.attrs.RESOLUTION) : ""}${item.attrs.BANDWIDTH ? " | " + i18n.bitrate + ":" + (parseInt(item.attrs.BANDWIDTH / 1000) + " Kbps") : ""}</label></div>
+                    <a href="${url}">${escapeHtml(name)}</a>
                     <button id="parser" type="button">${i18n.parser}</button>
                     <button class="sendFfmpeg" type="button">${i18n.sendFfmpeg}</button>
                 </div>`);
@@ -367,8 +393,8 @@ hls.on(Hls.Events.MANIFEST_PARSED, function (event, data) {
             let [name, url] = getNewUrl(item);
             if (index == 0) { dataMerge.audio = item; }     // 默选择第一个
             const html = $(`<div class="block">
-                    <div><label><input type="radio" name="more_audio" ${index == 0 ? "checked" : ""}/>${item.name ? item.name : ""} | ${item.lang ? item.lang : ""} | ${item.groupId ? item.groupId : ""}</label></div>
-                    <a href="${url}">${name}</a>
+                    <div><label><input type="radio" name="more_audio" ${index == 0 ? "checked" : ""}/>${escapeHtml(item.name)} | ${escapeHtml(item.lang)} | ${escapeHtml(item.groupId)}</label></div>
+                    <a href="${url}">${escapeHtml(name)}</a>
                     <button id="parser" type="button">${i18n.parser}</button>
                     <button class="sendFfmpeg" type="button">${i18n.sendFfmpeg}</button>
                 </div>`);
@@ -392,8 +418,8 @@ hls.on(Hls.Events.MANIFEST_PARSED, function (event, data) {
         for (let item of data.subtitleTracks) {
             const [name, url] = getNewUrl(item);
             const html = `<div class="block">
-                    <div>${item.name ? item.name : ""} | ${item.lang ? item.lang : ""}</div>
-                    <a href="${url}">${name}</a>
+                    <div>${escapeHtml(item.name)} | ${escapeHtml(item.lang)}</div>
+                    <a href="${url}">${escapeHtml(name)}</a>
                 </div>`;
             $("#next_subtitle").append(html);
         }
@@ -430,6 +456,12 @@ hls.on(Hls.Events.MANIFEST_PARSED, function (event, data) {
         // $("button").hide();
         return;
     }
+
+    /**
+     * 跳转到新m3u8解析器
+     * @param {Object} item m3u8 url对象
+     * @returns 文件名和新链接 字符串数组
+     */
     function getNewUrl(item) {
         const rawUrl = item.uri ?? item.url;
         const name = GetFile(rawUrl);
@@ -468,10 +500,82 @@ hls.on(Hls.Events.LEVEL_LOADED, function (event, data) {
         }
     }
     currentLevel = data.level;
+
+    //自定义文件名 下拉选项
+    const $options = $("#name-options");
+    // 标题
+    if (_title) {
+        let title = _title;
+        if (title.length >= 150) {
+            title = title.substring(title.length - 150);
+        }
+        $options.append(`<option value="${title}">${title}</option>`);
+    }
+
+    // 文件名
+    if (_fileName) {
+        let fileName = _fileName;
+        if (fileName.length >= 150) {
+            fileName = fileName.substring(fileName.length - 150);
+        }
+        $options.append(`<option value="${fileName}">${fileName}</option>`);
+        // 再添加一个 去掉后缀的 fileName
+        const fileNameNoExt = GetFileNameNoExt(fileName);
+        if (fileNameNoExt != "NULL" && fileNameNoExt.length != 0) {
+            $options.append(`<option value="${stringModify(fileNameNoExt)}">${stringModify(fileNameNoExt)}</option>`);
+        }
+    }
+
+    // m3u8链接最后一部分
+    if (_m3u8Url) {
+        let fileName = GetFileNameNoExt(_m3u8Url);
+        if (fileName != "NULL" && fileName.length != 0) {
+            $options.append(`<option value="${stringModify(fileName)}">${stringModify(fileName)}</option>`);
+        }
+    }
+
+    // 第一个ts链接文件名
+    let mapFileName = GetFileNameNoExt(_fragments[0].initSegment?.url ?? _fragments[0].url);
+    if (mapFileName != "NULL" && mapFileName.length != 0) {
+        $options.append(`<option value="${stringModify(mapFileName)}">${stringModify(mapFileName)}</option>`);
+    }
 });
 
 // 监听 ERROR m3u8解析错误
 hls.on(Hls.Events.ERROR, function (event, data) {
+    /*
+    * hls.js 1.7.0+ detachMedia/stopLoad 中止正在加载的切片时会同步触发
+    * details == "aborted" (INTERNAL_ABORTED) 的非致命错误 属于正常流程 忽略
+    * 否则会被当成下载失败 显示错误面板甚至自动刷新页面
+    */
+    if (!data.fatal && data.details == "aborted") { return; }
+
+    /**
+     * 如果m3u8清单获取错误 尝试从缓存获取 解决部分网站一次性url问题
+     * 仅限于第一次加载m3u8文件时发生错误(使用hls.levels.length判断) 其他情况不处理
+     */
+    if (data.type == 'networkError' &&
+        data.details == "manifestLoadError" &&
+        data.url.startsWith("http") &&
+        data.response &&
+        // (data.response.code === 403 || data.response.code === 404) &&
+        tabId &&
+        tabId != -1 &&
+        !hls.levels.length) {
+        chrome.tabs.sendMessage(tabId, {
+            Message: "getM3u8Cache",
+            url: data.url
+        }, (response) => {
+            if (!response || !response.success || !response.data) { return; }
+            const baseUrl = data.url.substring(0, data.url.lastIndexOf("/") + 1);
+            const m3u8Text = addBashUrl(baseUrl, response.data);
+            const blobUrl = URL.createObjectURL(new Blob([new TextEncoder("utf-8").encode(m3u8Text)]));
+
+            hls.stopLoad();
+            hls.loadSource(blobUrl);
+        });
+    }
+
     autoDown && highlight();
     console.log(data);
     if (data.details == "bufferStalledError") {
@@ -602,7 +706,7 @@ function parseTs(data) {
                 keyContent.set(data.fragments[i].decryptdata.uri, true);
                 // 下载key
                 fetch(data.fragments[i].decryptdata.uri)
-                    .then(response => response.arrayBuffer())
+                    .then(response => response.ok ? response.arrayBuffer() : Promise.reject(response.status))
                     .then(function (buffer) {
                         if (buffer.byteLength == 16) {
                             keyContent.set(data.fragments[i].decryptdata.uri, buffer); // 储存密钥
@@ -631,13 +735,14 @@ function parseTs(data) {
                     'Range': `bytes=${start}-${end - 1}`
                 };
             }
+            // 出错的响应 (403 的页面等) 不能当成MAP切片的内容
             fetch(data.fragments[i].initSegment.url, options)
-                .then(response => response.arrayBuffer())
+                .then(response => response.ok ? response.arrayBuffer() : Promise.reject(response.status))
                 .then(function (buffer) {
                     initData.set(data.fragments[i].initSegment.url, buffer);
                     autoMerge();
                 }).catch(function (error) { console.log(error); });
-            $("#tips").append('EXT-X-MAP: <input type="text" class="keyUrl" value="' + data.fragments[i].initSegment.url + '" spellcheck="false" readonly="readonly">');
+            $("#tips").append('EXT-X-MAP: ', $('<input type="text" class="keyUrl" spellcheck="false" readonly="readonly">').val(data.fragments[i].initSegment.url));
         }
 
         if (data.live && data.fragments[i].initSegment) {
@@ -699,7 +804,7 @@ function parseTs(data) {
         $("#recorder").show();
         $(".videoInfo #info").html(i18n.liveHLS);
     } else {
-        estimateSize(_fragments); // 估算文件大小
+        estimateFileInfo(_fragments, data.totalduration); // 估算文件大小
         $("#count").append(i18n("m3u8Info", [_fragments.length, secToTime(data.totalduration)]));
         $("#sendFfmpeg").show();
         $("#retryCount").parent().hide();
@@ -729,41 +834,52 @@ function parseTs(data) {
             });
         });
     }
+
+    /**
+     * 是否需要数据预处理。
+     * 判断是否非常见切片格式。否则勾选预处理。
+     */
+    if (!["ts", "mp4", "m4s", "aac", "ac3", "webm"].includes(GetExt(_fragments[0].url))) {
+        document.querySelector("#dataPreprocessing").checked = true;
+    }
+
+
     function showKeyInfo(buffer, decryptdata, i) {
-        $("#tips").append(i18n.keyAddress + ': <input type="text" value="' + decryptdata.uri + '" spellcheck="false" readonly="readonly" class="keyUrl">');
-        if (buffer) {
-            $("#tips").append(`
-                <div class="key flex">
-                    <div class="method">${i18n.encryptionAlgorithm}: <input type="text" value="${decryptdata.method ? decryptdata.method : "NONE"}" spellcheck="false" readonly="readonly"></div>
-                    <div>${i18n.key}(Hex): <input type="text" value="${ArrayBufferToHexString(buffer)}" spellcheck="false" readonly="readonly"></div>
-                    <div>${i18n.key}(Base64): <input type="text" value="${ArrayBufferToBase64(buffer)}" spellcheck="false" readonly="readonly"></div>
-                </div>`);
-        } else {
-            $("#tips").append(`
-                <div class="key flex">
-                    <div class="method">${i18n.encryptionAlgorithm}: <input type="text" value="${decryptdata.method ? decryptdata.method : "NONE"}" spellcheck="false" readonly="readonly"></div>
-                    <div>${i18n.key}(Hex): <input type="text" value="${i18n.keyDownloadFailed}" spellcheck="false" readonly="readonly"></div>
-                </div>`);
+        const $tips = $("#tips");
+        $tips.append(`${i18n.keyAddress}: `, $('<input type="text" spellcheck="false" readonly="readonly" class="keyUrl">').val(decryptdata.uri));
+        // 准备算法及密钥字段
+        const method = decryptdata.method || "NONE";
+        const keyHex = buffer ? ArrayBufferToHexString(buffer) : i18n.keyDownloadFailed;
+        const keyBase64 = buffer ? ArrayBufferToBase64(buffer) : null; // buffer 为空时不显示 Base64
+        // 构建 key 区块（包含算法、Hex、可能的 Base64）
+        let keyBlock = `
+        <div class="method">${i18n.encryptionAlgorithm}: <input type="text" value="${method}" spellcheck="false" readonly="readonly"></div>
+        <div>${i18n.key}(Hex): <input type="text" value="${keyHex}" spellcheck="false" readonly="readonly"></div>`;
+        if (keyBase64 !== null) {
+            keyBlock += `<div>${i18n.key}(Base64): <input type="text" value="${keyBase64}" spellcheck="false" readonly="readonly"></div>`;
         }
-        // 如果是默认iv 则不显示
-        let iv = new Uint8Array([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, i + 1]).toString();
-        let iv2 = new Uint8Array([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, i]).toString();
-        let _iv = decryptdata.iv.toString();
-        if (_iv != iv && _iv != iv2) {
-            iv = "0x" + ArrayBufferToHexString(decryptdata.iv.buffer);
-            $("#tips").append('<div class="key flex"><div>Offset(IV): <input type="text" value="' + iv + '" spellcheck="false" readonly="readonly" class="offset"></div></div>');
+        // 检查 IV 是否为默认值（常见 MPEG-DASH 的默认 IV：末尾为 i 或 i+1）
+        const defaultIv1 = new Uint8Array([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, i + 1]).toString();
+        const defaultIv2 = new Uint8Array([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, i]).toString();
+        const currentIv = decryptdata.iv.toString();
+        if (currentIv !== defaultIv1 && currentIv !== defaultIv2) {
+            const ivHex = "0x" + ArrayBufferToHexString(decryptdata.iv.buffer);
+            keyBlock += `<div>Offset(IV): <input type="text" value="${ivHex}" spellcheck="false" readonly="readonly" class="offset"></div>`;
         }
+        // 整体放入同一个 flex 容器
+        $tips.append(`<div class="key flex">${keyBlock}</div>`);
     }
 }
 /**
  * 估算整个视频大小
- * 获取3个切片大小 取平均值 * 切片数量
+ * 获取几个切片大小 取平均值 * 切片数量
  * @param {Array} url ts对象数组
+ * @param {number} duration 视频总时长
  */
-async function estimateSize(fragments) {
+async function estimateFileInfo(fragments, duration) {
     if (!fragments || fragments.length === 0) return;
 
-    const samplesToCheck = Math.min(5, fragments.length);
+    const samplesToCheck = Math.min(10, fragments.length);
     let totalSize = 0;
     let successfulFetches = 0;
 
@@ -793,6 +909,8 @@ async function estimateSize(fragments) {
     if (successfulFetches > 0) {
         estimateFileSize = totalSize / successfulFetches * fragments.length;
         $("#estimateFileSize").append(` ${i18n.estimateSize}: ${byteToSize(estimateFileSize)}`);
+        const bitrate = (estimateFileSize * 8) / duration;
+        $("#estimateBitrate").append(` ${i18n.bitrate}: ${formatBitrate(bitrate)}`);
     }
 }
 /**************************** 监听 / 按钮绑定 ****************************/
@@ -853,7 +971,9 @@ $("#play").click(function () {
         hls.attachMedia($("#video")[0]);
         $(this).html(i18n.close).data("switch", "off");
         hls.on(Hls.Events.MEDIA_ATTACHED, function () {
-            video.play();
+            // 探测结束后 stream controller 已停止 1.7+ 重新attach不会自动恢复加载 需要手动startLoad
+            hls.startLoad();
+            $("#video")[0].play();
         });
         return;
     }
@@ -945,7 +1065,7 @@ $("#mp4").on("change", function () {
         $("#onlyAudio").click();
     }
 });
-$("#StreamSaver").on("change", function () {
+$("#StreamSaver, #StreamTest").on("change", function () {
     if (transmuxer) {
         $(this).prop("checked", !$(this).prop("checked"));
         alert(i18n.runningCannotChangeSettings);
@@ -1005,8 +1125,6 @@ $("#rangeStart, #rangeEnd, #thread").keyup(function () {
         return;
     }
 });
-
-
 
 // 储存设置
 $("#addParam").on("change", function () {
@@ -1155,6 +1273,13 @@ $("#mergeTs").click(async function () {
         $("#stopDownload").show();
         return;
     }
+    if ($("#StreamTest").prop("checked")) {
+        downloadNew();
+        $("#ffmpeg").prop("checked", false);
+        $("#saveAs").prop("checked", false);
+        $("#stopDownload").show();
+        return;
+    }
     $("#stopDownload").show();
 
     // 提前打开ffmpeg
@@ -1293,6 +1418,12 @@ $("#invertSelection").click(function () {
     });
 });
 
+// 隐藏下载成功的切片
+$("#M3u8HideDownloadedSegments").click(function () {
+    allOption.M3u8HideDownloadedSegments = this.checked;
+    chrome.storage.local.set(allOption);
+});
+
 
 // 找到真密钥
 $("#searchingForRealKey").click(function () {
@@ -1345,10 +1476,11 @@ $("#searchingForRealKey").click(function () {
                 return true;
             }
         }
+        return false;
     }
     const decryptor = new AESDecryptor();
     fetch(_fragments[0].url)
-        .then(response => response.arrayBuffer())
+        .then(response => response.ok ? response.arrayBuffer() : Promise.reject(response.status))
         .then(function (buffer) {
             if (check(buffer)) {
                 $("#searchingForRealKey").html(i18n.searchingForRealKey);
@@ -1379,12 +1511,13 @@ $("#searchingForRealKey").click(function () {
         });
 });
 
+
 /**
  * 调用新下载器的方法
  * @param {number} start 下载范围 开始索引
  * @param {number} end 下载范围 结束索引
  */
-function downloadNew(start = 0, end = _fragments.length) {
+async function downloadNew(start = 0, end = _fragments.length) {
 
     $("#video").hide();
     hls.detachMedia($("#video")[0]);
@@ -1396,13 +1529,88 @@ function downloadNew(start = 0, end = _fragments.length) {
     // 过滤掉未选择的 _fragments
     const selectedFragments = recorder ? _fragments.slice(start) : _fragments.filter(fragment => fragment.selected);
     const down = new Downloader(selectedFragments, parseInt($("#thread").val()));
+    down.autoRetry = true;  // 开启自动重试
     $progress.html(`${down.success}/${down.total}`);
+
+    if ($("#StreamTest").prop("checked")) {
+        let ext = (down.mapTag && !down.mapTag.startsWith("data:") ? down.mapTag : down.fragments[0].url).split("/").pop();
+        ext = ext.split("?").shift();
+        ext = ext.split(".").pop();
+        ext = ext ? ext : "ts";
+        ext = (downSet.mp4 && !down.mapTag) ? "mp4" : ext;
+        let fileName = "";
+        const customFilename = $('#customFilename').val().trim();
+        if (customFilename) {
+            fileName = customFilename;
+        } else if (_fileName) {
+            fileName = _fileName;
+        } else {
+            fileName = GetFileName(_m3u8Url);
+        }
+        let originalExt = null;
+        if (/\.[a-zA-Z0-9]{1,4}$/.test(fileName)) {
+            fileName = fileName.split(".");
+            originalExt = fileName.pop();
+            fileName = fileName.join(".");
+        }
+        if (customFilename && originalExt) {
+            fileName += "." + originalExt;
+        } else {
+            fileName = fileName + "." + ext;
+        }
+        fileStream = await createStreamSaverNew(_fragments[0].url, fileName);
+        if (!fileStream) {
+            down.destroy();
+            $("#stopDownload").hide();
+            buttonState("#mergeTs", true);
+            initDownload();
+            return;
+        }
+    }
 
     // 储存切片所需 DOM 提高性能
     const itemDOM = new Map();
 
+    // 数据预处理 切片数据伪装PNG 剔除PNG数据
+    document.querySelector("#dataPreprocessing").checked && down.use(function (buffer, fragment) {
+        const view = new Uint8Array(buffer);
+        const len = view.length;
+        let tsStartIndex = -1;
+
+        if (len < 8) { return buffer; }
+
+        // 检测PNG
+        if (view[0] === 0x89 && view[1] === 0x50 && view[2] === 0x4E && view[3] === 0x47) {
+            // 找到PNG结束标志IEND
+            for (let i = 0; i < len - 4; i++) {
+                if (view[i] === 73 && view[i + 1] === 69 &&
+                    view[i + 2] === 78 && view[i + 3] === 68) {
+                    // IEND(4字节) + CRC(4字节) = 8字节
+                    tsStartIndex = i + 8;
+                    break;
+                }
+            }
+        }
+        // 检测JPG
+        else if (view[0] === 0xFF && view[1] === 0xD8 && view[2] === 0xFF) {
+            // 找到JPG结束标志FFD9
+            for (let i = 0; i < len - 2; i++) {
+                if (view[i] === 0xFF && view[i + 1] === 0xD9) {
+                    tsStartIndex = i + 2;
+                    break;
+                }
+            }
+        }
+        // 未找到头 或者 找不到结束标志 则返回原buffer
+        if (tsStartIndex === -1 || tsStartIndex >= len) {
+            return buffer;
+        }
+        // 返回切除图片头部后的buffer
+        return buffer.slice(tsStartIndex);
+    }, 'preprocess');
+
     // 解密函数
-    down.setDecrypt(function (buffer, fragment) {
+    down.use(function (buffer, fragment) {
         return new Promise(function (resolve, reject) {
             // 跳过解密 录制模式 切片不存在加密 跳过解密 直接返回
             if (skipDecrypt || recorder || !fragment.encrypted || !fragment.decryptdata) {
@@ -1436,7 +1644,7 @@ function downloadNew(start = 0, end = _fragments.length) {
             }
             resolve(buffer);
         });
-    });
+    }, 'decrypt');
     // 转码函数 如果存在down.mapTag 跳过转码
     if (downSet.mp4 && !down.mapTag) {
         let tempBuffer = null;
@@ -1453,12 +1661,12 @@ function downloadNew(start = 0, end = _fragments.length) {
             }
             tempBuffer = segment.data;
         });
-        down.setTranscode(async function (buffer, fragment) {
+        down.use(async function (buffer, fragment) {
             head = fragment.index == 0;
             transmuxer.push(new Uint8Array(buffer));
             transmuxer.flush();
             return tempBuffer ? tempBuffer.buffer : buffer;
-        });
+        }, 'transcode');
     }
     // 下载错误
     down.on('downloadError', function (fragment, error) {
@@ -1470,6 +1678,7 @@ function downloadNew(start = 0, end = _fragments.length) {
         item.retryBtn.style.display = "inline";
         item.stopBtn.style.display = "none";
         item.root.scrollIntoView({ behavior: "smooth", block: "center" });
+        item.status = 3; // 下载失败
 
     });
     // 切片下载完成
@@ -1482,14 +1691,19 @@ function downloadNew(start = 0, end = _fragments.length) {
         }
 
         const item = itemDOM.get(fragment.index);
-        item.root.style.setProperty("--progress", "100%");
+        item.root.style.setProperty("--m3u8-progress", "100%");
         item.stopBtn.style.display = "none";
         item.retryBtn.style.display = "none";
         item.copyBtn.style.display = "inline";
+        item.status = 2; // 下载完成
 
         $progress.html(`${down.success}/${down.total}`);
         $fileSize.html(i18n.downloaded + ":" + byteToSize(down.buffersize));
         $fileDuration.html(i18n.downloadedVideoLength + ":" + secToTime(down.duration));
+
+        if (allOption.M3u8HideDownloadedSegments) {
+            item.root.style.display = "none";
+        }
     });
     // 全部下载完成
     down.on('allCompleted', async function (buffer) {
@@ -1514,17 +1728,22 @@ function downloadNew(start = 0, end = _fragments.length) {
     let lastEmitted = Date.now();
     down.on('itemProgress', function (fragment, state, receivedLength, contentLength) {
         if (Date.now() - lastEmitted >= 233) {
-            itemDOM.get(fragment.index).root.style.setProperty("--progress", (receivedLength / contentLength * 100).toFixed(2) + "%");
+            itemDOM.get(fragment.index).root.style.setProperty("--m3u8-progress", (receivedLength / contentLength * 100).toFixed(2) + "%");
             lastEmitted = Date.now();
         }
     });
     if (fileStream) {
+        // 返回写入的 Promise 下载器等它完成再下载后面的切片
         down.on('sequentialPush', function (buffer) {
-            fileStream && fileStream.write(new Uint8Array(buffer));
+            return fileStream && fileStream.write(new Uint8Array(buffer));
         });
     }
     down.on('error', function (error) {
         console.log(error);
+    });
+    down.on('start', function (fragment, options) {
+        const item = itemDOM.get(fragment.index);
+        item.status = 1; // 下载中
     });
     down.on('stop', function (fragment, error) {
         console.log(error);
@@ -1572,7 +1791,8 @@ function downloadNew(start = 0, end = _fragments.length) {
             root: document.querySelector(`#media-item-${fragment.sn}`),
             stopBtn: stopBtn,
             retryBtn: retryBtn,
-            copyBtn: copyBtn
+            copyBtn: copyBtn,
+            status: 0,  // 0:未下载 1:下载中 2:下载完成 3:下载失败
         });
     });
 
@@ -1580,12 +1800,12 @@ function downloadNew(start = 0, end = _fragments.length) {
     down.start();
 
     // 强制下载
-    $("#ForceDownload").off("click").click(function () {
+    $("#ForceDownload").off().click(function () {
         mergeTsNew(down);
     });
 
     // 重新下载
-    $("#errorDownload").off("click").click(function () {
+    $("#errorDownload").off().click(function () {
         down.errorItem.forEach(function (fragment, index) {
             setTimeout(() => {
                 itemDOM.get(fragment.index)?.retryBtn.click();
@@ -1594,7 +1814,7 @@ function downloadNew(start = 0, end = _fragments.length) {
     });
 
     // 停止下载
-    $("#stopDownload").off("click").click(function () {
+    $("#stopDownload").off().click(function () {
         down.stop();
         setTimeout(() => {
             fileStream && fileStream.close();
@@ -1605,6 +1825,17 @@ function downloadNew(start = 0, end = _fragments.length) {
             $fileDuration.html("");
             initDownload();
         }, 1000);
+    });
+
+    // 隐藏下载成功的切片
+    $("#M3u8HideDownloadedSegments").off().click(function () {
+        itemDOM.forEach((item) => {
+            if (item.status == 2) {
+                item.root.style.display = this.checked ? "none" : "flex";
+            }
+        });
+        allOption.M3u8HideDownloadedSegments = this.checked;
+        chrome.storage.local.set(allOption);
     });
 }
 function addInitSegmentData(buffer, initSegment) {
@@ -1624,14 +1855,14 @@ function mergeTsNew(down) {
     $progress.html(i18n.merging);
 
     // 创建Blob
-    const fileBlob = new Blob(down.buffer, { type: down.transcode ? "video/mp4" : "video/MP2T" });
+    const fileBlob = new Blob(down.buffer, { type: down.findPipeline('transcode') ? "video/mp4" : "video/MP2T" });
 
     // 默认后缀
     let ext = (down.mapTag && !down.mapTag.startsWith("data:") ? down.mapTag : down.fragments[0].url).split("/").pop();
     ext = ext.split("?").shift();
     ext = ext.split(".").pop();
     ext = ext ? ext : "ts";
-    ext = down.transcode ? "mp4" : ext;
+    ext = down.findPipeline('transcode') ? "mp4" : ext;
 
     let fileName = "";
     const customFilename = $('#customFilename').val().trim();
@@ -1688,7 +1919,7 @@ function mergeTsNew(down) {
             output: fileName,
             name: "memory" + new Date().getTime() + "." + ext,
             active: G.isMobile || !autoDown,
-            tabId: currentTabId,
+            tabId: currentTabId
         };
         if (_quantity) {
             data.quantity = parseInt(_quantity);
@@ -1768,7 +1999,7 @@ function initDownload() {
     // 恢复切片UI状态
     const list = document.querySelector("#mediaList");
     list.querySelectorAll(".media-item").forEach((item, index) => {
-        item.style.setProperty("--progress", "0%");
+        item.style.setProperty("--m3u8-progress", "0%");
         item.classList.remove("error");
         item.querySelector(".copy").style.display = "inline";
         item.querySelector(".stop")?.remove();
@@ -1781,6 +2012,56 @@ function createStreamSaver(url) {
     streamSaver.mitm = G.streamSaverConfig.url;
     const ext = $("#mp4").prop("checked") ? "mp4" : GetExt(url);
     return streamSaver.createWriteStream(`${GetFileName(url)}.${ext}`).getWriter();
+}
+/**
+ * 创建一个流式文件保存器
+ * @returns {Promise<{write: function, close: function, abort: function}>}
+ */
+async function createStreamSaverNew(url, fileName = null) {
+    try {
+        let suggestedName = fileName ?? GetFileName(url);
+        const handle = await window.showSaveFilePicker({
+            suggestedName: suggestedName
+        });
+
+        // 3. 创建可写流 (WritableStream)
+        const writableStream = await handle.createWritable();
+
+        let isClosed = false;
+
+        return {
+            /**
+             * 写入数据块
+             * @param {ArrayBuffer | Uint8Array | Blob} buffer - 要写入的数据
+             */
+            async write(buffer) {
+                if (isClosed) {
+                    throw new Error('流已经关闭或终止，无法写入数据');
+                }
+                await writableStream.write(buffer);
+            },
+
+            /**
+             * 关闭流，完成保存
+             */
+            async close() {
+                if (isClosed) return;
+                isClosed = true;
+                await writableStream.close();
+            },
+
+            /**
+             * 中断流，放弃保存并清理
+             */
+            async abort() {
+                if (isClosed) return;
+                isClosed = true;
+                await writableStream.abort(new Error('User aborted download'));
+            }
+        };
+    } catch (error) {
+        return false;
+    }
 }
 window.addEventListener('beforeunload', function () {
     fileStream && fileStream.abort();
@@ -1904,7 +2185,7 @@ function timeToIndex(time) {
 function writeText(text) {
     if (!Array.isArray(text)) return;
     document.querySelector("#mediaList").innerHTML = text.map((data, index) => `
-        <div class="media-item selected" data-index="${index}" id="media-item-${data.sn}">
+        <div class="media-item selected" data-index="${index}" data-number="${index + 1}" id="media-item-${data.sn}">
             <span class="url-text" title="${data.url}">${data.url}</span>
             <span class="media-tip"></span>
             <img class="icon copy" src="img/copy.png"/>
@@ -1931,6 +2212,23 @@ document.querySelector("#mediaList").addEventListener("click", (e) => {
     mediaItem.classList.toggle("selected");
 });
 
+// 获取文件名不带扩展名
+function GetFileNameNoExt(url) {
+    url = GetFile(url);
+    url = url.split(".");
+    if (url.length > 1) {
+        url.pop();
+    }
+    url = url.join(".");
+    if (url.length >= 150) {
+        url = url.substring(url.length - 150);
+    }
+    if (url.length == 0) {
+        url = "NULL";
+    }
+    return stringModify(url);
+}
+
 // 获取文件名
 function GetFile(str) {
     str = str.split("?")[0];
@@ -1951,18 +2249,9 @@ function GetFileName(url) {
         }
         return _title;
     }
-    url = GetFile(url);
-    url = url.split(".");
-    url.length > 1 && url.pop();
-    url = url.join(".");
-    if (url.length >= 150) {
-        url = url.substring(url.length - 150);
-    }
-    if (url.length == 0) {
-        url = "NULL";
-    }
-    return stringModify(url);
+    return GetFileNameNoExt(url);
 }
+
 // 获取扩展名
 function GetExt(url) {
     let fileName = GetFile(url);
@@ -2133,13 +2422,15 @@ function autoMerge() {
 function createIframeFFmpeg(fileData) {
     if (!iframeFFmpeg) {
         iframeFFmpeg = document.createElement('iframe');
+        iframeFFmpeg.allow = "fullscreen";
         document.querySelector("#iframeBox").appendChild(iframeFFmpeg);
         iframeFFmpeg.onload = function () {
             iframeFFmpegReady = true;
             fileData && iframeFFmpeg.contentWindow.postMessage(fileData, '*');
             $progress.html(i18n.sendFfmpeg);
         };
-        iframeFFmpeg.src = G.ffmpegConfig.url + '?_=' + new Date().getTime();
+        // iframeFFmpeg.src = G.ffmpegConfig.url + '?_=' + new Date().getTime();
+        iframeFFmpeg.src = G.ffmpegConfig.url + '?_=iframe';
     } else if (iframeFFmpegReady) {
         fileData && iframeFFmpeg.contentWindow.postMessage(fileData, '*');
         $progress.html(i18n.sendFfmpeg);

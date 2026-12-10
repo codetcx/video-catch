@@ -12,8 +12,8 @@
   },
   "description": "__MSG_description__",
   "icons": {
-    "64": "img/icon.png",
-    "128": "img/icon128.png"
+    "64": "/img/icon.png",
+    "128": "/img/icon128.png"
   },
   "manifest_version": 3,
   "minimum_chrome_version": "93",
@@ -32,7 +32,11 @@
     "alarms",
     "declarativeNetRequest",
     "scripting",
-    "sidePanel"
+    "sidePanel",
+    "contextMenus"
+  ],
+  "optional_permissions": [
+    "clipboardRead"
   ],
   "commands": {
     "_execute_action": {},
@@ -56,6 +60,9 @@
     },
     "deepSearch": {
       "description": "__MSG_deepSearch__"
+    },
+    "preview": {
+      "description": "__MSG_preview__"
     }
   },
   "host_permissions": [
@@ -69,13 +76,15 @@
         "http://*/*"
       ],
       "js": [
-        "js/content-script.js"
+        "js/content-script.js",
+        "js/video-float.js"
       ],
       "run_at": "document_start",
-      "all_frames": true
+      "all_frames": true,
+      "match_about_blank": true
     }
   ],
   "default_locale": "en",
-  "version": "2.6.9",
+  "version": "2.7.4",
   "incognito": "split"
 }

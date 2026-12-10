@@ -1,7 +1,12 @@
 {
   "background": {
     "scripts": [
-      "js/firefox.js",
+      "js/polyfill.js",
+      "js/function.js",
+      "js/templates.js",
+      "js/init.js",
+      "js/popup-utils.js",
+      "js/video-float.background.js",
       "js/background.js"
     ]
   },
@@ -12,8 +17,8 @@
   },
   "description": "__MSG_description__",
   "icons": {
-    "64": "img/icon.png",
-    "128": "img/icon128.png"
+    "64": "/img/icon.png",
+    "128": "/img/icon128.png"
   },
   "manifest_version": 3,
   "name": "__MSG_catCatch__",
@@ -21,6 +26,11 @@
   "options_ui": {
     "page": "options.html",
     "open_in_tab": true
+  },
+  "sidebar_action": {
+    "default_icon": "img/icon.png",
+    "default_title": "__MSG_catCatch__",
+    "default_panel": "popup.html"
   },
   "permissions": [
     "tabs",
@@ -30,7 +40,11 @@
     "webNavigation",
     "alarms",
     "scripting",
-    "declarativeNetRequest"
+    "declarativeNetRequest",
+    "contextMenus"
+  ],
+  "optional_permissions": [
+    "clipboardRead"
   ],
   "commands": {
     "_execute_browser_action": {},
@@ -54,6 +68,9 @@
     },
     "deepSearch": {
       "description": "__MSG_deepSearch__"
+    },
+    "preview": {
+      "description": "__MSG_preview__"
     }
   },
   "browser_specific_settings": {
@@ -73,12 +90,17 @@
         "http://*/*"
       ],
       "js": [
-        "js/content-script.js"
+        "js/content-script.js",
+        "js/video-float.js"
       ],
       "all_frames": true,
+      "match_about_blank": true,
       "run_at": "document_start"
     }
   ],
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'self'"
+  },
   "default_locale": "en",
-  "version": "2.6.9"
+  "version": "2.7.4"
 }

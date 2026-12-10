@@ -4,18 +4,8 @@
         return;
     }
     if (!navigator.mediaDevices) {
-        alert("当前网页不支持屏幕分享");
+        alert((window.CatCatchI18n && window.CatCatchI18n.screenShareNotSupported) || "当前网页不支持屏幕分享");
         return;
-    }
-
-    let language = navigator.language.replace("-", "_");
-    if (window.CatCatchI18n) {
-        if (!window.CatCatchI18n.languages.includes(language)) {
-            language = language.split("_")[0];
-            if (!window.CatCatchI18n.languages.includes(language)) {
-                language = "en";
-            }
-        }
     }
 
     // 添加style
@@ -123,6 +113,7 @@
     cat.querySelector("#catCatchRecorderClose").onclick = function () {
         recorder && recorder.stop();
         cat.remove();
+        window.postMessage({ action: "catCatchCloseScript", script: "recorder2.js" });
     }
 
     // 拖动div
@@ -236,22 +227,16 @@
     }
 
     // i18n
-    if (window.CatCatchI18n) {
-        CatCatch.querySelectorAll('[data-i18n]').forEach(function (element) {
-            const translation = window.CatCatchI18n[element.dataset.i18n]?.[language];
-            if (translation) {
-                element.innerHTML = translation;
-            }
+    if (window.CatCatchI18n && cat) {
+        cat.querySelectorAll('[data-i18n]').forEach(function (element) {
+            element.innerHTML = window.CatCatchI18n[element.dataset.i18n] || element.innerHTML;
         });
-        CatCatch.querySelectorAll('[data-i18n-outer]').forEach(function (element) {
-            const outerTranslation = window.CatCatchI18n[element.dataset.i18nOuter]?.[language];
-            if (outerTranslation) {
-                element.outerHTML = outerTranslation;
-            }
+        cat.querySelectorAll('[data-i18n-outer]').forEach(function (element) {
+            element.outerHTML = window.CatCatchI18n[element.dataset.i18nOuter] || element.outerHTML;
         });
     }
     function i18n(key, original = "") {
-        if (!window.CatCatchI18n) { return original };
-        return window.CatCatchI18n[key][language];
+        if (!window.CatCatchI18n || !cat) { return original };
+        return window.CatCatchI18n[key] || original;
     }
 })();

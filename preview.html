@@ -6,9 +6,10 @@
     <title>filter</title>
     <link rel="stylesheet" type="text/css" href="css/public.css" media="all" />
     <link rel="stylesheet" type="text/css" href="css/preview.css" media="all" />
+    <script src="js/polyfill.js"></script>
     <script src="js/init.js"></script>
-    <script src="js/firefox.js"></script>
     <script src="js/function.js"></script>
+    <script src="js/templates.js"></script>
 </head>
 
 <body>
@@ -44,8 +45,11 @@
                         <label><input type="radio" name="sortField" value="duration">
                             <i18n>duration</i18n>
                         </label>
+                        <label><input type="radio" name="sortField" value="resolution">
+                            <i18n>resolution</i18n>
+                        </label>
                         <!-- <label><input type="radio" name="sortField" value="name">
-                            文件名
+                            <i18n>fileName</i18n>
                         </label> -->
                     </div>
                     <div class="sort-order">

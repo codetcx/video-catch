@@ -137,6 +137,20 @@
   "deepSearch": {
     "message": "深層検索"
   },
+  "umpDecode": {
+    "message": "YouTube のメディアストリーム (UMP) をデコード"
+  },
+  "umpProgress": {
+    "message": "$received$ / $total$ セグメント取得済み。再生が進むと増えます",
+    "placeholders": {
+      "received": {
+        "content": "$1"
+      },
+      "total": {
+        "content": "$2"
+      }
+    }
+  },
   "closeSearch": {
     "message": "検索終了"
   },
@@ -1007,7 +1021,75 @@
   "alwaysSearch": {
     "message": "常に深層検索を有効"
   },
+  "sideurlprotocol": {
+    "message": "m3u8dl URL プロトコル"
+  },
   "deleteDuplicateFilenames": {
     "message": "重複ファイル名を削除"
+  },
+  "alertimport": {
+    "message": "インポートが完了しました"
+  },
+  "isBlockedSite": {
+    "message": "このサイトは本拡張機能の実行を禁止することを要求しています"
+  },
+  "onlineFFmpeg": {
+    "message": "オンライン FFmpeg"
+  },
+  "ffmpegIsNotReady": {
+    "message": "オンライン FFmpeg サービスの準備ができていません。後でもう一度お試しください"
+  },
+  "iframeFFmpeg": {
+    "message": "オンライン FFmpeg の埋め込み"
+  },
+  "send2localTips": {
+    "message": "送信前にデータを統合しますか？【OK】をクリックで統合、【キャンセル】をクリックで個別に送信します。"
+  },
+  "removeFailedPreviewFiles": {
+    "message": "プレビューできないファイルを削除"
+  },
+  "save": {
+    "message": "保存"
+  },
+  "contextMenus": {
+    "message": "右クリックメニュー"
+  },
+  "dataPreprocessing": {
+    "message": "データ前処理"
+  },
+  "reverse": {
+    "message": "逆順"
+  },
+  "hideDownloadedSegments": {
+    "message": "ダウンロード済みのセグメントを非表示"
+  },
+  "showGroup": {
+    "message": "グループを表示"
+  },
+  "groupTime": {
+    "message": "グループ時間"
+  },
+  "fileName": {
+    "message": "ファイル名"
+  },
+  "videoFloat": {
+    "message": "動画の横にダウンロードパネルを表示"
+  },
+  "videoFloatOther": {
+    "message": "このページの他のリソース"
+  },
+  "videoFloatDownloadStarted": {
+    "message": "ダウンロードを開始しました"
+  },
+  "videoFloatLimit": {
+    "message": "$total$ 個中 $show$ 個のリソースを表示",
+    "placeholders": {
+      "show": {
+        "content": "$1"
+      },
+      "total": {
+        "content": "$2"
+      }
+    }
   }
 }

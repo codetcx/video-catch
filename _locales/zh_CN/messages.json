@@ -137,6 +137,20 @@
   "deepSearch": {
     "message": "深度搜索"
   },
+  "umpDecode": {
+    "message": "解码 YouTube 的媒体流 (UMP)"
+  },
+  "umpProgress": {
+    "message": "已获取 $received$ / $total$ 个分片，随播放进度增加",
+    "placeholders": {
+      "received": {
+        "content": "$1"
+      },
+      "total": {
+        "content": "$2"
+      }
+    }
+  },
   "closeSearch": {
     "message": "关闭搜索"
   },
@@ -519,7 +533,7 @@
     "message": "打开下载目录"
   },
   "downloadDir": {
-    "message": "打载目录"
+    "message": "下载目录"
   },
   "sendFfmpeg": {
     "message": "发送到在线ffmpeg"
@@ -1033,5 +1047,49 @@
   },
   "removeFailedPreviewFiles": {
     "message": "删除无法预览的文件"
+  },
+  "save": {
+    "message": "保存"
+  },
+  "contextMenus": {
+    "message": "右键菜单"
+  },
+  "dataPreprocessing": {
+    "message": "数据预处理"
+  },
+  "reverse": {
+    "message": "倒序排列"
+  },
+  "hideDownloadedSegments": {
+    "message": "隐藏下载成功的切片"
+  },
+  "showGroup": {
+    "message": "显示分组"
+  },
+  "groupTime": {
+    "message": "分组时间"
+  },
+  "fileName": {
+    "message": "文件名"
+  },
+  "videoFloat": {
+    "message": "在视频旁显示下载浮窗"
+  },
+  "videoFloatOther": {
+    "message": "本页其他资源"
+  },
+  "videoFloatDownloadStarted": {
+    "message": "已开始下载"
+  },
+  "videoFloatLimit": {
+    "message": "资源较多，仅显示 $show$ / $total$ 条",
+    "placeholders": {
+      "show": {
+        "content": "$1"
+      },
+      "total": {
+        "content": "$2"
+      }
+    }
   }
 }
